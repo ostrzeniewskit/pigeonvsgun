@@ -79,7 +79,7 @@ const feathers = (() => {
     step(dt, t) { if (busy < 0) return; busy -= dt; for (let i = 0; i < N; i++) { const q = p[i]; if (q.life > 0) { q.life -= dt; q.vx *= 1 - 2 * dt; q.vz *= 1 - 2 * dt; q.vy = Math.max(-.8, q.vy - 7 * dt); q.x += (q.vx + Math.sin(t * 3 + q.r) * .5) * dt; q.y = Math.max(city.H(q.x, q.z, q.y) + .03, q.y + q.vy * dt); q.z += q.vz * dt; D.position.set(q.x, q.y, q.z); D.rotation.set(t * 2 + q.r, q.r, t + q.r); D.scale.setScalar(q.s * Math.min(1, q.life)); } else D.scale.setScalar(0); D.updateMatrix(); m.setMatrixAt(i, D.matrix); } m.instanceMatrix.needsUpdate = true; } };
 })();
 const corpses = Array.from({ length: 10 }, () => ({ t: -99 })); let corpseK = 0;
-const drop = (x, y, z, yaw) => Object.assign(corpses[corpseK++ % 10], { x, y, z, yaw, vy: 1.5, t: now(), spin: 0 });
+const drop = (x, y, z, yaw, gold = false) => { birds.tint(SLOT_C + corpseK % 10, corpseK % 10 + SLOT_C, gold); return Object.assign(corpses[corpseK++ % 10], { x, y, z, yaw, vy: 1.5, t: now(), spin: 0 }); };
 const pelletG = new THREE.BoxGeometry(.03, .03, 1.6), pelletM = new THREE.MeshBasicMaterial({ color: '#fff3c4' }), pellets = Array.from({ length: 72 }, () => { const m = new THREE.Mesh(pelletG, pelletM); m.visible = false; scene.add(m); return { m, on: false }; });
 // kupy: spadające kulki i plamy (wspólne dla graczy i botów, żeby zrzut nie zdradzał gracza)
 const WHITE = new THREE.MeshLambertMaterial({ color: '#f4f2e6' }), dropG = new THREE.SphereGeometry(.075, 8, 6), drops = Array.from({ length: 30 }, () => { const m = new THREE.Mesh(dropG, WHITE); m.visible = false; scene.add(m); return { m, on: false }; });
@@ -204,7 +204,7 @@ function apply(e) {
     }
     if (w === 1) feathers.burst(from.x + D.x * .3, from.y + D.y * .3, from.z + D.z * .3, 5, true); sfx.play(['shot', 'boom', 'rapid'][w], o); bots.scare(x, z, t);
   } else if (k === 'H') {
-    const [, by, id, x, y, z] = e, v = locals.get(id); feathers.burst(x, y, z, 26); drop(x, y, z, 0); sfx.play('poof', { x, y, z });
+    const [, by, id, x, y, z] = e, v = locals.get(id); feathers.burst(x, y, z, 26); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z });
     if (locals.has(by)) locals.get(by).score++; if (by === me?.id) { toast('Trafiony! To był gracz.'); sfx.play('hit'); }
     if (v && !v.dead) { v.lives--; v.dead = true; v.back = t + RULES.respawn; v.act = null; if (v === me) toast(v.lives > 0 ? `Zestrzelony! Zostały życia: ${v.lives}` : 'Zestrzelony! Koniec żyć, oglądasz do końca rundy.'); }
     feed(`${nameOf(by)} ustrzelił(a) gołębia: ${nameOf(id)}`);
@@ -220,7 +220,7 @@ function apply(e) {
   } else if (k === 'R') {
     const [, id, x, y, z, seed] = e; if (![x, y, z].every(Number.isFinite)) return; summon(id, x, y, z, num(seed)); sfx.play('swarm', { x, y, z }); if (id === me?.id) toast('Chmara! Zmieszaj się z nią.');
   } else if (k === 'X') {
-    const [, , id, i, x, y, z] = e; swarmOf(id)?.dead.add(i); if ([x, y, z].every(Number.isFinite)) { feathers.burst(x, y, z, 16); drop(x, y, z, 0); sfx.play('poof', { x, y, z }); }
+    const [, , id, i, x, y, z] = e; swarmOf(id)?.dead.add(i); if ([x, y, z].every(Number.isFinite)) { feathers.burst(x, y, z, 16); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z }); }
   } else if (k === 'G') {
     feed(`${nameOf(e[1])} zabrał(a) broń: ${nameOf(e[2])}`);
   } else if (k === 'W') {
@@ -567,7 +567,7 @@ function drawBirds(dt, t) {
   let foe = null, fd = 1e9;
   for (const a of all) {
     const b = bodyFor(a), self = a === me;
-    if (a.role === 's') { b.human.group.visible = !self; if (!self) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
+    if (a.role === 's') { b.human.group.visible = !self; if (!self) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { if (a.gold) birds.gold[b.slot] = self ? 2 : 1; const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
     if (!a.dead) blobs.add(a.x, a.y, a.z, a.role === 's' ? .75 : .42, eye);
     const D = eye.distanceTo(V(a.x, a.y, a.z)), mate = a.role === 's' ? !asBird : asBird; b.label.visible = !self && !a.dead && mate; if (b.label.visible) { const s = Math.max(.8, D * .045); b.label.position.set(a.x, a.y + (a.role === 's' ? 2.1 : 1) + s * .3, a.z); b.label.scale.set(s * 2.4, s * .6, 1); }
     if (a.role === 's' && !a.dead && !hideout(a) && D < fd) { fd = D; foe = a; }

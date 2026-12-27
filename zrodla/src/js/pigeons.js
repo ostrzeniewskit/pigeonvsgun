@@ -115,6 +115,37 @@ function parts() {
 const TINT = ['#ffffff', '#ffffff', '#e8ecf6', '#c9cfdd', '#9096a6', '#fff4e6', '#d9b9a0', '#f7f7ff', '#70747f'];
 export const SIZE = 1.25; // trochę większe niż w naturze, żeby dało się je trafić
 
+/* ---------- złoty gołąb: metal z malowanym odbiciem, poświata i iskry ---------- */
+const picture = (n, draw) => { const c = document.createElement('canvas'); c.width = c.height = n; draw(c.getContext('2d')); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+function goldMaterial() { // odbicie jest obrazkiem, więc złoto lśni tak samo w dzień i w nocy
+  const radial = (g, x, y, r0, r, stops) => { const k = g.createRadialGradient(x, y, r0, x, y, r); for (const [a, c] of stops) k.addColorStop(a, c); g.fillStyle = k; g.fillRect(0, 0, 256, 256); };
+  const matcap = picture(256, g => {
+    const k = g.createLinearGradient(0, 0, 0, 256); for (const [a, c] of [[0, '#ffe98a'], [.28, '#ffc400'], [.46, '#f0a000'], [.53, '#8f5000'], [.6, '#e09000'], [.78, '#ffc21a'], [1, '#e08e00']]) k.addColorStop(a, c); g.fillStyle = k; g.fillRect(0, 0, 256, 256);
+    radial(g, 128, 128, 70, 128, [[0, 'rgba(110,50,0,0)'], [1, 'rgba(110,50,0,.45)']]); for (const [x, y, r, a] of [[88, 62, 50, 1], [185, 95, 22, .7]]) radial(g, x, y, 0, r, [[0, `rgba(255,253,230,${a})`], [1, 'rgba(255,240,170,0)']]);
+  });
+  return new THREE.MeshMatcapMaterial({ matcap, vertexColors: true, side: THREE.DoubleSide, toneMapped: false });
+}
+/** Ta sama bryła, ale barwy piór zamienione na jaśniejsze i ciemniejsze złoto; oczy zostają. */
+function gilded(geo, part) {
+  const g = geo.clone(), c = g.attributes.color; for (let i = 0; i < c.count; i++) {
+    const r = c.getX(i), b = c.getZ(i), L = .3 * r + .59 * c.getY(i) + .11 * b; if (part === 'head' && r > .5 && b < .1) { c.setXYZ(i, .75, .04, .02); continue; } if (part === 'head' && L < .012) { c.setXYZ(i, .02, .01, 0); continue; }
+    const k = part === 'wing' ? L < .1 ? .62 : 1 : Math.min(1, .72 + L), dark = k < .63; c.setXYZ(i, k, k * (dark ? .75 : 1), k * (dark ? .45 : 1));
+  } return g;
+}
+/** Świecące punkty zwrócone do kamery; info = rozmiar w metrach i krycie, push = o ile bliżej kamery. */
+function lights(max, map, push) {
+  const g = new THREE.BufferGeometry(), at = (name, n) => { const a = new THREE.BufferAttribute(new Float32Array(max * n), n); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); }; at('position', 3); at('info', 2); g.setDrawRange(0, 0);
+  const m = new THREE.Points(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { map: { value: map }, high: { value: 720 }, fog: { value: new THREE.Vector2(1e6, 2e6) } },
+    vertexShader: `attribute vec2 info; uniform float high; uniform vec2 fog; varying float a; void main(){ vec4 p = modelViewMatrix * vec4(position, 1.); p.z += ${push.toFixed(2)}; a = info.y * (1. - smoothstep(fog.x, fog.y, -p.z)); gl_PointSize = info.x * high * .5 * projectionMatrix[1][1] / max(.1, -p.z); gl_Position = projectionMatrix * p; }`,
+    fragmentShader: 'uniform sampler2D map; varying float a; void main(){ vec4 c = texture2D(map, gl_PointCoord); gl_FragColor = vec4(c.rgb, c.a * a);\n#include <colorspace_fragment>\n}' }));
+  m.frustumCulled = false; m.renderOrder = 3; const V = new THREE.Vector4();
+  m.onBeforeRender = (R, scene) => { const u = m.material.uniforms, eye = R.xr.isPresenting && R.xr.getCamera().cameras[0]; u.high.value = eye?.viewport ? eye.viewport.w : R.getCurrentViewport(V).w; if (scene.fog) u.fog.value.set(scene.fog.near, scene.fog.far); m.material.uniformsNeedUpdate = true; };
+  return m;
+}
+const glowPicture = () => picture(128, g => { const k = g.createRadialGradient(64, 64, 0, 64, 64, 64); k.addColorStop(0, 'rgba(255,205,60,.8)'); k.addColorStop(.5, 'rgba(255,180,20,.28)'); k.addColorStop(1, 'rgba(255,180,20,0)'); g.fillStyle = k; g.fillRect(0, 0, 128, 128); });
+const starPicture = () => picture(64, g => { g.fillStyle = '#fffbe0'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r = i % 2 ? 4 : 31; g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); } g.fill(); });
+const STARS = 9, GOLDS = 128; // iskry na ptaka, najwięcej złotych ptaków naraz
+
 const F = 13, T0 = 6.283185307 * 64; // T0: pełna liczba machnięć, żeby czas mieścił się dokładnie w Float32
 /** Stan wszystkich gołębi (S) i rysowanie: do karty trafiają tylko ptaki przed kamerą, z bliska dokładne, z daleka proste. */
 export class PigeonRenderer {
@@ -122,11 +153,14 @@ export class PigeonRenderer {
     const g = parts(), f = farParts(), m = new THREE.MeshLambertMaterial({ vertexColors: true }), w = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     this.group = new THREE.Group(); this.max = max; const mk = (geo, mat, tinted = true) => { const i = new THREE.InstancedMesh(geo, mat, max); i.frustumCulled = false; i.castShadow = false; i.instanceMatrix.setUsage(THREE.DynamicDrawUsage); if (tinted) { i.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(max * 3), 3); i.instanceColor.setUsage(THREE.DynamicDrawUsage); } this.group.add(i); return i; };
     this.body = mk(g.body, m); this.head = mk(g.head, m); this.legs = mk(g.legs, m.clone(), false); this.wl = mk(g.wingL, w); this.wr = mk(g.wing, w); this.near = [this.body, this.head, this.wl, this.wr];
-    this.farBody = mk(f.body, w); this.farL = mk(f.wingL, w); this.farR = mk(f.wing, w); this.away = [this.farBody, this.farL, this.farR]; this.all = [...this.near, this.legs, ...this.away];
+    this.farBody = mk(f.body, w); this.farL = mk(f.wingL, w); this.farR = mk(f.wing, w); this.away = [this.farBody, this.farL, this.farR]; 
+    const z = goldMaterial(), shiny = (geo, part) => { const k = mk(gilded(geo, part), z, false); k.visible = false; return k; }; this.shine = [shiny(g.body, 'body'), shiny(g.head, 'head'), shiny(g.wingL, 'wing'), shiny(g.wing, 'wing')]; this.shineLegs = shiny(g.legs, 'legs'); this.gold = new Uint8Array(max); // 1 złoty, 2 złoty i mój: słabsza poświata, żeby nie zasłaniała widoku
+    this.glow = lights(GOLDS, glowPicture(), -.45); this.stars = lights(GOLDS * STARS, starPicture(), .35); this.group.add(this.glow, this.stars);
+    this.all = [...this.near, this.legs, ...this.away, ...this.shine, this.shineLegs];
     this.color = new Float32Array(max * 3); this.vis = new Uint8Array(max); this.fold = new Float32Array(max).fill(1); this.beat = new Float32Array(max); this.tuck = new Float32Array(max); this.S = new Float32Array(max * F); this.stats = { near: 0, far: 0, skip: 0 }; this.free = [];
     this.R = new THREE.Matrix4(); this.M = new THREE.Matrix4(); this.X = new THREE.Matrix4(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); for (let i = 0; i < max; i++) this.tint(i, i);
   }
-  tint(i, seed, gold = false) { (gold ? new THREE.Color().setRGB(2.1, 1.15, .16) : new THREE.Color(TINT[Math.floor(hash(seed, 2) * TINT.length)])).toArray(this.color, i * 3); }
+  tint(i, seed, gold = false) { this.gold[i] = gold ? 1 : 0; (new THREE.Color(TINT[Math.floor(hash(seed, 2) * TINT.length)])).toArray(this.color, i * 3); }
   hide(i) { this.vis[i] = 0; }
   /** Kopia wszystkiego, co widać: do powtórki. Zużyte kopie wracają przez recycle(). */
   snap() { for (let i = 0, o = 0; i < this.max; i++, o += F) { this.S[o] = this.vis[i]; this.S[o + 10] = this.fold[i]; this.S[o + 11] = this.beat[i]; this.S[o + 12] = this.tuck[i]; } const c = this.free.pop() || new Float32Array(this.S.length); c.set(this.S); return c; }
@@ -147,26 +181,32 @@ export class PigeonRenderer {
   /** Przygotowuje rysowanie dla kamery: wide = w goglach, odrzuca tylko to, co z tyłu; far = dalej nic nie widać (mgła). */
   flush(cam, { wide = false, far = Infinity, lod = 1 } = {}) {
     cam.updateWorldMatrix(true, false); const E = cam.matrixWorld.elements, zl = Math.sqrt(E[8] * E[8] + E[9] * E[9] + E[10] * E[10]), ex = E[12], ey = E[13], ez = E[14], fx = -E[8] / zl, fy = -E[9] / zl, fz = -E[10] / zl;
-    const tan = Math.tan(cam.fov * Math.PI / 360), cone = wide ? .2 : 1 / Math.sqrt(1 + tan * tan * (1 + cam.aspect * cam.aspect)), sharp = (wide ? 20 : 26 * .7265 / tan) * lod, { R, M, X, S, e, color } = this; let n = 0, m = 0, l = 0, skip = 0;
+    const tan = Math.tan(cam.fov * Math.PI / 360), cone = wide ? .2 : 1 / Math.sqrt(1 + tan * tan * (1 + cam.aspect * cam.aspect)), sharp = (wide ? 20 : 26 * .7265 / tan) * lod, { R, M, X, S, e, color } = this; const fl = Math.sqrt(fx * fx + fz * fz) || 1, rx = -fz / fl, rz = fx / fl; let n = 0, m = 0, l = 0, skip = 0, zn = 0, zk = 0, zs = 0; const P = this.glow.geometry.attributes, Q = this.stars.geometry.attributes;
     for (let i = 0, o = 0; i < this.max; i++, o += F) {
       if (!this.vis[i]) continue; const x = S[o + 1], y = S[o + 2], z = S[o + 3], dx = x - ex, dy = y + .3 - ey, dz = z - ez, D = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const deep = dx * fx + dy * fy + dz * fz; if (deep > far || deep < cone * D - 1.2) { skip++; continue; }
       const mode = S[o + 7], peck = S[o + 8], t = S[o + 9], fly = mode >= 2, f = this.fold[i], tk = this.tuck[i] * (1 - f), flap = fly ? lerp(.12, Math.sin(t * 25 + hash(i, 1) * 6.28), this.beat[i]) : .12; // machanie płynnie przechodzi w szybowanie
       e.set(S[o + 5], S[o + 4], S[o + 6]); R.makeRotationFromEuler(e); R.scale(X0.setScalar(SIZE)); R.setPosition(x, y + .3 - (fly ? flap * .05 : 0), z);
-      const near = D < sharp, k = near ? n++ : m++, c = i * 3;
+      const shiny = this.gold[i] && zn < GOLDS ? this.gold[i] : 0, near = D < sharp || shiny > 0, k = shiny ? zn++ : near ? n++ : m++, c = i * 3, body = shiny ? this.shine[0] : this.body, head = shiny ? this.shine[1] : this.head, legs = shiny ? this.shineLegs : this.legs;
       if (near) {
-        R.toArray(this.body.instanceMatrix.array, k * 16); const bob = mode === 1 ? Math.sin(t * 16 + i) * .035 : 0;
-        X.makeRotationX(fly ? -.75 : -peck * 1.9); X.setPosition(0, .06 - peck * .07, -.17 - bob - peck * .06 - (fly ? .05 : 0)); M.multiplyMatrices(R, X).toArray(this.head.instanceMatrix.array, k * 16);
-        if (f > .5) { X.makeRotationX(mode === 1 ? Math.sin(t * 16 + i) * .25 : 0); M.multiplyMatrices(R, X).toArray(this.legs.instanceMatrix.array, l++ * 16); }
+        R.toArray(body.instanceMatrix.array, k * 16); const bob = mode === 1 ? Math.sin(t * 16 + i) * .035 : 0;
+        X.makeRotationX(fly ? -.75 : -peck * 1.9); X.setPosition(0, .06 - peck * .07, -.17 - bob - peck * .06 - (fly ? .05 : 0)); M.multiplyMatrices(R, X).toArray(head.instanceMatrix.array, k * 16);
+        if (f > .5) { X.makeRotationX(mode === 1 ? Math.sin(t * 16 + i) * .25 : 0); M.multiplyMatrices(R, X).toArray(legs.instanceMatrix.array, (shiny ? zk++ : l++) * 16); }
       } else R.toArray(this.farBody.instanceMatrix.array, k * 16);
       for (let s = 1; s > -2; s -= 2) { // złożone skrzydło przylega do boku
         const up = lerp(flap * .95 + .1, -1.35, f) - tk * .12, sweep = lerp(0, -.35, f) - tk * .8, len = lerp(1, .38, f) * (1 - tk * .2); e2.set(0, sweep * s, up * s, 'YZX'); X.makeRotationFromEuler(e2); X.scale(X0.set(len, 1, lerp(1, 1.05, f))); X.setPosition(.09 * s, .07, lerp(-.03, -.02, f));
-        M.multiplyMatrices(R, X).toArray((near ? s > 0 ? this.wr : this.wl : s > 0 ? this.farR : this.farL).instanceMatrix.array, k * 16);
+        M.multiplyMatrices(R, X).toArray((shiny ? this.shine[s > 0 ? 3 : 2] : near ? s > 0 ? this.wr : this.wl : s > 0 ? this.farR : this.farL).instanceMatrix.array, k * 16);
+      }
+      if (shiny) {
+        P.position.setXYZ(k, x, y + .35, z); P.info.setXY(k, 1.75, shiny === 2 ? .4 : 1);
+        if (D < 70) for (let q = 0; q < STARS; q++) { const w = t * .9 + hash(i * 31 + q, 5) * 9, a = hash(i * 31 + q, Math.floor(w)) * 6.283, r = .3 + .5 * hash(q + i, Math.floor(w) + 50), u = Math.sin((w - Math.floor(w)) * Math.PI), up = y + .35 + Math.sin(a) * r * .8; Q.position.setXYZ(zs, x + Math.cos(a) * r * rx, up, z + Math.cos(a) * r * rz); Q.info.setXY(zs++, (.12 + .16 * hash(q, i)) * u, u); }
+        continue;
       }
       const set = near ? this.near : this.away; for (let q = 0; q < set.length; q++) { const a = set[q].instanceColor.array; a[k * 3] = color[c]; a[k * 3 + 1] = color[c + 1]; a[k * 3 + 2] = color[c + 2]; }
     }
     this.stats.near = n; this.stats.far = m; this.stats.skip = skip;
-    for (const k of this.all) { const c = k === this.legs ? l : this.away.includes(k) ? m : n; k.count = c; k.visible = c > 0; if (!c) continue; k.instanceMatrix.clearUpdateRanges(); k.instanceMatrix.addUpdateRange(0, c * 16); k.instanceMatrix.needsUpdate = true; if (k.instanceColor) { k.instanceColor.clearUpdateRanges(); k.instanceColor.addUpdateRange(0, c * 3); k.instanceColor.needsUpdate = true; } }
+    for (const k of this.all) { const c = k === this.legs ? l : this.away.includes(k) ? m : k === this.shineLegs ? zk : this.shine.includes(k) ? zn : n; k.count = c; k.visible = c > 0; if (!c) continue; k.instanceMatrix.clearUpdateRanges(); k.instanceMatrix.addUpdateRange(0, c * 16); k.instanceMatrix.needsUpdate = true; if (k.instanceColor) { k.instanceColor.clearUpdateRanges(); k.instanceColor.addUpdateRange(0, c * 3); k.instanceColor.needsUpdate = true; } }
+    for (const [q, c] of [[this.glow, zn], [this.stars, zs]]) { q.visible = c > 0; q.geometry.setDrawRange(0, c); if (c) for (const a of Object.values(q.geometry.attributes)) { a.clearUpdateRanges(); a.addUpdateRange(0, c * a.itemSize); a.needsUpdate = true; } }
   }
 }
 const X0 = new THREE.Vector3(), e2 = new THREE.Euler();

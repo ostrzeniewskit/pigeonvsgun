@@ -72,7 +72,7 @@ input[type=range]{width:100%;accent-color:var(--red);height:32px}input[type=chec
 <!--DEMO--><video id="film" src="media/demo.mp4" poster="media/demo.jpg" muted loop playsinline controls preload="auto" aria-label="Demo gry: ta sama chwila z widoku gołębia i strzelca"></video><!--/DEMO-->
   <h1>Gołąb kontra wiatrówka</h1>
   <p>Gołębie mają pięć minut, żeby zadziobać albo osrać strzelców. Strzelcy muszą odróżnić graczy od zwykłych ptaków.</p>
-  <div class="pick"><button data-pick="g"><b>Gołąb</b>Udawaj bota, dziobaj, zrzucaj kupy.</button><button data-pick="s"><b>Strzelec</b>Wypatruj, strzelaj z wiatrówki albo strzelby. Gdy strzelców jest mniej niż gołębi, dostajesz broń szybkostrzelną.</button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label>
+  <div class="pick"><button data-pick="g"><b>Gołąb</b>Udawaj bota, dziobaj, zrzucaj kupy.</button><button data-pick="s"><b>Strzelec</b>Wypatruj, strzelaj z wiatrówki albo strzelby. Gdy strzelców jest mniej niż gołębi, dostajesz broń szybkostrzelną.</button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label><label class="check"><input type="checkbox" data-best><span>Najlepsza grafika (gra może się zacinać)</span></label>
   <label>Twoje imię<input type="text" id="nick" maxlength="14" autocomplete="off"></label>
   <div><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
   <button id="solo" class="main">Trening z komputerem</button>
@@ -84,7 +84,7 @@ input[type=range]{width:100%;accent-color:var(--red);height:32px}input[type=chec
 <section id="lobby" class="sheet" hidden>
   <h2>Pokój</h2><div id="roomCode"></div><button id="copy" class="quiet">Kopiuj kod</button>
   <p>Podaj ten kod innym. Może grać do 12 osób, w dowolnym podziale na gołębie i strzelców.</p>
-  <div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label>
+  <div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label><label class="check"><input type="checkbox" data-best><span>Najlepsza grafika (gra może się zacinać)</span></label>
   <div><p id="teams"></p><ul id="players"></ul></div>
   <div id="hostOpts"><label class="check"><input type="checkbox" id="rot" checked>Zamieniaj role co rundę</label><label class="check"><input type="checkbox" id="ai" checked>Komputer zastępuje pustą drużynę</label><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
   <button id="start" class="main">Zacznij grę</button><p id="waiting">Czekamy, aż gospodarz zacznie grę.</p>
@@ -98,7 +98,7 @@ input[type=range]{width:100%;accent-color:var(--red);height:32px}input[type=chec
   <div id="over" hidden><h2 id="overTitle"></h2><p id="overText"></p><div id="overTable" class="table"></div><p id="overNext"></p></div>
 </div>
 <div id="pause" hidden><div><h2>Przerwa</h2><button id="resume" class="main">Wróć do gry</button><button class="vr quiet" hidden>Włącz gogle VR</button>
-  <div><p>Rola od następnej rundy</p><div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label></div>
+  <div><p>Rola od następnej rundy</p><div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label><label class="check"><input type="checkbox" data-best><span>Najlepsza grafika (gra może się zacinać)</span></label></div>
   <div id="pauseBots"><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
   <label>Czułość myszy i strzałek<input type="range" id="sens" min="0.3" max="3" step="0.1"></label><button id="quit" class="quiet">Wyjdź do menu</button></div></div>
 </div>

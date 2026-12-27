@@ -33,7 +33,7 @@ renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMa
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(72, 1, .05, 950), rig = new THREE.Group();
 rig.add(camera); scene.add(rig); scene.background = skyTexture(); scene.fog = new THREE.Fog('#efd3a6', 90, 640);
 const hemi = new THREE.HemisphereLight('#cfe6f5', '#a58a66', 1.75); scene.add(hemi);
-const sun = new THREE.DirectionalLight('#ffe0ae', 3.1), SUN = V(.62, .68, .4).normalize(); sun.castShadow = true; sun.shadow.mapSize.set(...(coarse ? [3072, 2560] : [4096, 3328])); sun.shadow.bias = -.0006; sun.shadow.normalBias = .1;
+const sun = new THREE.DirectionalLight('#ffe0ae', 3.1), SUN = V(.62, .68, .4).normalize(); sun.castShadow = true; sun.shadow.bias = -.0006; sun.shadow.normalBias = .1;
 // Cień całego miasta liczony raz przy wczytaniu; ptaki i ludzie mają pod sobą miękkie plamy (blobs).
 Object.assign(sun.shadow.camera, { left: -385, right: 385, top: 310, bottom: -310, near: 1, far: 900 }); sun.position.copy(SUN).multiplyScalar(450); scene.add(sun, sun.target); renderer.shadowMap.needsUpdate = true;
 renderer.domElement.addEventListener('webglcontextrestored', () => { renderer.shadowMap.needsUpdate = true; });
@@ -51,8 +51,19 @@ const blobs = (() => {
 })();
 const botPos = Array.from({ length: NB }, () => ({ x: 0, y: -99, z: 0, live: false }));
 const resize = () => { if (renderer.xr.isPresenting) return; renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
-addEventListener('resize', resize); resize();
-const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize);
+resize();
+// Wymuszona najlepsza grafika: na komputerze co najmniej 2 piksele obrazu na piksel ekranu, z limitem 14 mln pikseli, żeby starczyło pamięci karty.
+const finest = () => { const d = devicePixelRatio, r = coarse ? Math.min(d, 2) : Math.max(2, Math.min(d, 2.5)); return [Math.max(Math.min(d, r), Math.min(r, Math.sqrt(14e6 / Math.max(1, innerWidth * innerHeight)))), 2.5]; };
+const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize, finest);
+addEventListener('resize', () => { if (quality.forced && !renderer.xr.isPresenting) quality.fit(); else resize(); });
+/** Dokładność cienia miasta: zależy od urządzenia, gogli i wymuszonej grafiki. */
+function shade() {
+  const m = sun.shadow.mapSize, [w, h] = vr.on ? quality.forced ? [2048, 2048] : [1024, 1024] : coarse ? [3072, 2560] : quality.forced && renderer.capabilities.maxTextureSize >= 8192 ? [8192, 6656] : [4096, 3328];
+  if (m.x === w && m.y === h) return; m.set(w, h); sun.shadow.map?.dispose(); sun.shadow.map = null; renderer.shadowMap.needsUpdate = true;
+}
+function showBest() { for (const q of document.querySelectorAll('[data-best]')) q.checked = quality.forced; }
+for (const q of document.querySelectorAll('[data-best]')) q.onchange = () => { quality.force(q.checked); shade(); showBest(); };
+showBest();
 
 /* ================= stan ================= */
 const store = { get: k => { try { return localStorage.getItem('golab.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('golab.' + k, v); } catch { } } };
@@ -394,6 +405,7 @@ function readDesktop(dt) {
 
 /* ================= VR ================= */
 const vr = { on: false, yaw: 0, head: 0, ref: null, last: null, snap: 0, flap: 0, hands: {}, prev: {}, btn: {} };
+shade();
 let gunMuzzle = null;
 const viewGun = armory(); viewGun.traverse(o => o.castShadow = false); viewGun.scale.setScalar(.62); camera.add(viewGun);
 const vrGun = armory(); vrGun.visible = false; rig.add(vrGun); const dot = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff3b20', fog: false })); dot.visible = false; scene.add(dot);
@@ -417,8 +429,8 @@ const grips = [0, 1].map(i => { const c = renderer.xr.getController(i); c.addEve
 const pulse = (v, ms) => { for (const c of grips) c.userData.src?.gamepad?.hapticActuators?.[0]?.pulse?.(v, ms)?.catch?.(() => { }); };
 async function enterVR() {
   sfx.unlock(); try {
-    const s = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] }); await renderer.xr.setSession(s); renderer.xr.setFoveation?.(1); vr.on = true; vr.ref = null; vr.yaw = me ? me.yaw : 0; setPause(false); document.exitPointerLock?.(); sun.shadow.mapSize.set(1024, 1024); sun.shadow.map?.dispose(); sun.shadow.map = null; renderer.shadowMap.needsUpdate = true; $('app').dataset.vr = '1';
-    s.addEventListener('end', () => { vr.on = false; rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); rig.scale.setScalar(1); vrGun.visible = dot.visible = panel.visible = false; vrWings.forEach(w => w.visible = false); delete $('app').dataset.vr; resize(); if (playing()) setPause(true); });
+    const s = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] }); renderer.xr.setFramebufferScaleFactor(quality.forced ? 1.3 : 1); await renderer.xr.setSession(s); renderer.xr.setFoveation?.(quality.forced ? 0 : 1); vr.on = true; vr.ref = null; vr.yaw = me ? me.yaw : 0; setPause(false); document.exitPointerLock?.(); shade(); $('app').dataset.vr = '1';
+    s.addEventListener('end', () => { vr.on = false; rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); rig.scale.setScalar(1); vrGun.visible = dot.visible = panel.visible = false; vrWings.forEach(w => w.visible = false); delete $('app').dataset.vr; quality.fit(); shade(); if (playing()) setPause(true); });
   } catch (e) { say('Nie udało się uruchomić VR: ' + (e.message || e.name)); }
 }
 navigator.xr?.isSessionSupported?.('immersive-vr').then(ok => { if (ok) document.querySelectorAll('.vr').forEach(b => { b.hidden = false; b.onclick = enterVR; }); }).catch(() => { });

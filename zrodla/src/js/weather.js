@@ -12,8 +12,9 @@ export const WEATHER = {
 const N = 1500, BOX = 34, CONES = 14;
 
 export class Weather {
-  constructor(scene, sun, hemi, city, sky) {
-    Object.assign(this, { scene, sun, hemi, city, kind: '', skies: { day: sky, night: nightSky() } });
+  constructor(scene, sun, hemi, city, sky, renderer) {
+    Object.assign(this, { scene, sun, hemi, city, kind: '', skies: { day: sky, night: nightSky() }, renderer });
+    this.dome = dome(); scene.add(this.dome); this.paintSkies();
     // deszcz: kreski zawijane w pudełku wokół oka, więc działa też w goglach
     const p = new Float32Array(N * 6), r = rng(3); for (let i = 0; i < N; i++) { const x = r() * BOX, y = r() * BOX, z = r() * BOX; p.set([x, y, z, x, y, z], i * 6); }
     const end = new Float32Array(N * 2); for (let i = 0; i < N; i++) end[i * 2 + 1] = 1; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); g.setAttribute('end', new THREE.BufferAttribute(end, 1));
@@ -30,10 +31,12 @@ export class Weather {
     const mat = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .3, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false }); this.cones = Array.from({ length: CONES }, () => { const m = new THREE.Mesh(cone, mat); m.visible = false; m.rotation.order = 'YXZ'; scene.add(m); return m; });
     this.set('dzien');
   }
+  /** Oba nieba od razu trafiają do karty jako sześciany. */
+  paintSkies() { const old = this.cubes; this.cubes = {}; for (const k in this.skies) { old?.[k].dispose(); this.cubes[k] = new THREE.WebGLCubeRenderTarget(this.skies[k].image.height).fromEquirectangularTexture(this.renderer, this.skies[k]); } if (this.now?.sky) this.dome.material.uniforms.sky.value = this.cubes[this.now.sky].texture; }
   get now() { return WEATHER[this.kind]; }
   set(kind) {
     if (!WEATHER[kind] || kind === this.kind) return false; this.kind = kind; const w = WEATHER[kind], { scene, sun, hemi } = this;
-    scene.fog.color.set(w.fog[0]); scene.fog.near = w.fog[1]; scene.fog.far = w.fog[2]; scene.background = w.sky ? this.skies[w.sky] : new THREE.Color(w.fog[0]);
+    scene.fog.color.set(w.fog[0]); scene.fog.near = w.fog[1]; scene.fog.far = w.fog[2]; scene.background = w.sky ? null : new THREE.Color(w.fog[0]); this.dome.visible = !!w.sky; if (w.sky) this.dome.material.uniforms.sky.value = this.cubes[w.sky].texture;
     hemi.color.set(w.hemi[0]); hemi.groundColor.set(w.hemi[1]); hemi.intensity = w.hemi[2]; sun.color.set(w.sun[0]); sun.intensity = w.sun[1]; sun.castShadow = !w.flat; // przy zachmurzonym niebie słońce nie rzuca cieni
    
     for (const m of this.city.lit) m.emissiveIntensity = w.city; this.rain.visible = !!w.rain; this.pools.visible = this.halos.visible = w.city > 0 && !w.dim; this.pools.material.opacity = w.city * .42; this.halos.material.opacity = Math.min(1, w.city * .9); return true;
@@ -46,6 +49,12 @@ export class Weather {
     for (; n < CONES; n++) this.cones[n].visible = false;
     this.spot.visible = !!main; if (main) { const f = dirOf(main.yaw, main.pitch); this.spot.position.set(main.x, main.y + 1.5, main.z); this.spot.target.position.set(main.x + f.x * 10, main.y + 1.5 + f.y * 10, main.z + f.z * 10); this.spot.target.updateMatrixWorld(); }
   }
+}
+/** Niebo rysowane po mieście i tylko tam, gdzie nic go nie zasłania (zwykłe tło three.js najpierw maluje cały ekran). */
+function dome() {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, toneMapped: false, uniforms: { sky: { value: null } },
+    vertexShader: 'varying vec3 v; void main(){ v = position; gl_Position = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.); gl_Position.z = gl_Position.w; }',
+    fragmentShader: 'uniform samplerCube sky; varying vec3 v; void main(){ gl_FragColor = vec4(textureCube(sky, v).rgb, 1.);\n#include <colorspace_fragment>\n}' })); m.frustumCulled = false; m.renderOrder = 9; return m;
 }
 function soft() { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), k = g.createRadialGradient(32, 32, 0, 32, 32, 32); k.addColorStop(0, '#fff'); k.addColorStop(.25, '#999'); k.addColorStop(.6, '#2a2a2a'); k.addColorStop(1, '#000'); g.fillStyle = k; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); }
 function nightSky() {

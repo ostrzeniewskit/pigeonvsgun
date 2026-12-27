@@ -16,6 +16,8 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /* ================= scena ================= */
 // Cień miasta: blisko oka cztery próbki, a dziewięć tylko na krawędzi cienia, daleko jedna (zamiast kilkunastu wszędzie).
+// Ściana odwrócona od słońca i tak jest w cieniu, więc nie czytamy dla niej mapy cienia (obraz ten sam, mniej pracy karty).
+THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(/\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap/, '( receiveShadow && dot( geometryNormal, directLight.direction ) > 0. ) ? getShadow( directionalShadowMap');
 THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/(#else[^\n]*\s*)shadow = texture2DCompare\( shadowMap, shadowCoord\.xy, shadowCoord\.z \);/, `$1
 			if ( gl_FragCoord.w > .006 ) {
 				vec2 sp = shadowCoord.xy * shadowMapSize, sf = fract( sp ), st = 1. / shadowMapSize, sb = ( floor( sp ) + .5 ) * st; float sz = shadowCoord.z;
@@ -31,14 +33,14 @@ const coarse = matchMedia('(pointer:coarse)').matches;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; renderer.xr.enabled = true; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(72, 1, .05, 950), rig = new THREE.Group();
-rig.add(camera); scene.add(rig); scene.background = skyTexture(); scene.fog = new THREE.Fog('#efd3a6', 90, 640);
+rig.add(camera); scene.add(rig);  scene.fog = new THREE.Fog('#efd3a6', 90, 640);
 const hemi = new THREE.HemisphereLight('#cfe6f5', '#a58a66', 1.75); scene.add(hemi);
 const sun = new THREE.DirectionalLight('#ffe0ae', 3.1), SUN = V(.62, .68, .4).normalize(); sun.castShadow = true; sun.shadow.bias = -.0006; sun.shadow.normalBias = .1;
 // Cień całego miasta liczony raz przy wczytaniu; ptaki i ludzie mają pod sobą miękkie plamy (blobs).
 Object.assign(sun.shadow.camera, { left: -385, right: 385, top: 310, bottom: -310, near: 1, far: 900 }); sun.position.copy(SUN).multiplyScalar(450); scene.add(sun, sun.target); renderer.shadowMap.needsUpdate = true;
-renderer.domElement.addEventListener('webglcontextrestored', () => { renderer.shadowMap.needsUpdate = true; });
+renderer.domElement.addEventListener('webglcontextrestored', () => { renderer.shadowMap.needsUpdate = true; weather.paintSkies(); });
 const city = new City(7); scene.add(city.group);
-const weather = new Weather(scene, sun, hemi, city, scene.background);
+const weather = new Weather(scene, sun, hemi, city, skyTexture(), renderer);
 const bots = new Bots(city, 11), NB = bots.bots.length, SLOT_P = NB, SLOT_C = NB + 24, SLOT_D = NB + 34, SWARM = 22, SWARMS = 4, birds = new PigeonRenderer(SLOT_D + SWARM * SWARMS); scene.add(birds.group);
 const blobs = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), k = g.createRadialGradient(32, 32, 4, 32, 32, 31); k.addColorStop(0, 'rgba(20,28,50,.6)'); k.addColorStop(.5, 'rgba(20,28,50,.42)'); k.addColorStop(1, 'rgba(20,28,50,0)'); g.fillStyle = k; g.fillRect(0, 0, 64, 64);
@@ -52,8 +54,8 @@ const blobs = (() => {
 const botPos = Array.from({ length: NB }, () => ({ x: 0, y: -99, z: 0, live: false }));
 const resize = () => { if (renderer.xr.isPresenting) return; renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
 resize();
-// Wymuszona najlepsza grafika: na komputerze co najmniej 2 piksele obrazu na piksel ekranu, z limitem 14 mln pikseli, żeby starczyło pamięci karty.
-const finest = () => { const d = devicePixelRatio, r = coarse ? Math.min(d, 2) : Math.max(2, Math.min(d, 2.5)); return [Math.max(Math.min(d, r), Math.min(r, Math.sqrt(14e6 / Math.max(1, innerWidth * innerHeight)))), 2.5]; };
+// Najlepsza grafika: na komputerze do 2 pikseli obrazu na piksel ekranu (limit 14 mln), a gdy karta nie nadąża, nie mniej niż 80% ostrości ekranu.
+const finest = () => { const d = devicePixelRatio, r = coarse ? Math.min(d, 2) : Math.max(2, Math.min(d, 2.5)); return [Math.max(Math.min(d, r), Math.min(r, Math.sqrt(14e6 / Math.max(1, innerWidth * innerHeight)))), d * .8]; };
 const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize, finest);
 addEventListener('resize', () => { if (quality.forced && !renderer.xr.isPresenting) quality.fit(); else resize(); });
 /** Dokładność cienia miasta: zależy od urządzenia, gogli i wymuszonej grafiki. */
@@ -569,6 +571,7 @@ function viewDesktop(dt, t) {
     reach = L < reach ? damp(reach, L, 30, dt) : damp(reach, L, 5, dt); camP.set(follow.x + b.x * reach, follow.y + b.y * reach, follow.z + b.z * reach); const low = Math.max(0, city.H(camP.x, camP.z, camP.y) + .25 - camP.y); rise = low > rise ? low : damp(rise, low, 8, dt); camP.y += rise;
     squatK = damp(squatK, me.squat ? 1 : 0, 11, dt); if (squatK > .01) { const q = perchShot(me); camP.lerp(V(q.x, q.y + .45, q.z), squatK); } camera.position.copy(camP); camera.rotation.set(look.pitch - .04, look.yaw, 0, 'YXZ'); fov = 72 + clamp(me.speed - 11, 0, 13) * 1.4;
   }
+  const near = me?.role === 's' ? .05 : .1; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); } // dalej od oka = dokładniejsza głębia, dalekie szyldy i okna nie migoczą
   if (Math.abs(camera.fov - fov) > .05) { camera.fov = damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
 }
 const tmp = {};
@@ -705,17 +708,31 @@ function draw(T) {
 }
 let overAt = 0, replayed = false; $('repSkip').onclick = () => replay.stop();
 function hideMarks() { viewGun.visible = rushM.visible = glareM.visible = smearM.visible = beacon.visible = mark.visible = arc.visible = false; for (const m of [...eyes, ...halos, ...LOOT]) m.visible = false; for (const b of bodies.values()) { b.label.visible = false; if (b.human) b.human.group.visible = false; } for (const q of [...pellets, ...drops]) if (q.m.visible) { q.m.visible = false; } }
-// Rozgrzewka: menu działa od razu, a shadery wszystkich pogód kompilują się w tle, żeby nic nie ładowało się dopiero przy pierwszym ataku.
+// Przygotowanie gry: zanim da się zacząć, do karty trafiają wszystkie obrazki, siatki, cień miasta i programy wszystkich pogód.
+// W trakcie rozgrywki sieć przenosi już tylko ruch graczy, a karta nie dostaje po raz pierwszy niczego nowego.
 const warmLabel = label('.', '#fff'), pause = ms => new Promise(r => setTimeout(r, ms));
+function loading(p) { const on = p < 1; $('load').hidden = !on; $('load').firstElementChild.value = p; for (const id of ['solo', 'host', 'join']) $(id).disabled = on; }
 async function warm() {
-  const man = new Human(0); man.group.visible = false; scene.add(man.group); warmLabel.visible = false;
-  const compile = async (shade, spot) => { const a = sun.castShadow, b = weather.spot.visible; sun.castShadow = shade; weather.spot.visible = spot; let done; try { done = renderer.compileAsync(scene, camera); } catch { } sun.castShadow = a; weather.spot.visible = b; await Promise.race([done?.catch?.(() => { }), pause(4000)]); };
-  await compile(true, false); renderer.setAnimationLoop(frame); await pause(60);
-  for (const [shade, spot] of [[true, true], [false, false]]) { await compile(shade, spot); await pause(30); }
-  while (playing()) await pause(500); // siatki i obrazki, których nie widać z menu, trafiają do karty w jednej klatce, najlepiej jeszcze w menu
-  const was = []; scene.traverse(o => { was.push([o, o.visible, o.frustumCulled]); if (!o.isLight) o.visible = true; o.frustumCulled = false; }); try { renderer.render(scene, camera); renderer.initTexture(weather.skies.night); } finally { for (const [o, v, f] of was) { o.visible = v; o.frustumCulled = f; } scene.remove(man.group); } renderer.render(scene, camera);
+  const man = new Human(0); man.group.visible = false; scene.add(man.group); warmLabel.visible = false; let done = 0; const tick = () => loading(++done / 9);
+  const state = (shade, spot, f) => { const a = sun.castShadow, b = weather.spot.visible; sun.castShadow = shade; weather.spot.visible = spot; try { return f(); } catch { } finally { sun.castShadow = a; weather.spot.visible = b; } };
+  const compile = async (shade, spot) => { await Promise.race([state(shade, spot, () => renderer.compileAsync(scene, camera))?.catch?.(() => { }), pause(4000)]); tick(); };
+  const all = [[true, false], [true, true], [false, false]]; try {
+    await compile(...all[0]); renderer.setAnimationLoop(frame); await Promise.race([Promise.all(['400', '500', '700'].map(w => document.fonts.load(w + ' 20px Rubik', 'Gołąb')).concat(document.fonts.load('20px "Titan One"'))).catch(() => { }), pause(1500)]); tick();
+    for (const q of all.slice(1)) { await compile(...q); await pause(20); }
+    const maps = new Set(); scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v of [...Object.values(m), ...Object.values(m.uniforms || {}).map(u => u?.value)]) if (v?.isTexture && !v.isRenderTargetTexture && v.image) maps.add(v); });
+    for (const t of maps) renderer.initTexture(t); tick(); await pause(20);
+    for (const q of all) { state(...q, showAll); tick(); await pause(20); }
+  } finally { scene.remove(man.group); tick(); loading(1); }
 }
-let cooT = 0; showGold(); setPhase('menu'); const ready = warm();
+/** Rysuje raz wszystko, także to, co teraz ukryte lub puste, w rogu 8×8 pikseli, i od razu zwykły obraz, więc nic nie mignie. */
+function showAll() {
+  const was = [], size = renderer.getSize(new THREE.Vector2());
+  scene.traverse(o => { const g = o.isPoints && o.geometry.drawRange; was.push([o, o.visible, o.frustumCulled, o.isInstancedMesh ? o.count : -1, g ? g.count : -1]); if (!o.isLight) o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !o.count) o.count = 1; if (g && !g.count) g.count = 1; });
+  try { renderer.setViewport(0, 0, 8, 8); renderer.setScissor(0, 0, 8, 8); renderer.setScissorTest(true); renderer.render(scene, camera); }
+  finally { renderer.setScissorTest(false); renderer.setViewport(0, 0, size.x, size.y); for (const [o, v, f, c, g] of was) { o.visible = v; o.frustumCulled = f; if (c >= 0) o.count = c; if (g >= 0) o.geometry.drawRange.count = g; } }
+  renderer.render(scene, camera);
+}
+let cooT = 0; showGold(); setPhase('menu'); loading(0); const ready = warm();
 document.addEventListener('visibilitychange', () => { last = performance.now(); });
 // uchwyt do testów
 window.__gra = { ready, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

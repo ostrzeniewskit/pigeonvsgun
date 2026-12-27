@@ -13,7 +13,7 @@ function tex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16;
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return t;
 }
@@ -408,7 +408,7 @@ export class City {
     for (const mat in this.geos) { // jedno wywołanie rysowania na materiał, a w nim tylko widoczne kwartały
       const list = Object.entries(this.geos[mat]), V = list.reduce((n, [, g]) => n + g.p.length / 3, 0), I = list.reduce((n, [, g]) => n + g.i.length, 0), m = new THREE.BatchedMesh(list.length, V, I, mats[mat]);
       for (const [k, g] of list) { const id = m.addInstance(m.addGeometry(g.build())); this.parts[k].push([m, id]); let top = 0; for (let i = 1; i < g.p.length; i += 3) if (g.p[i] > top) top = g.p[i]; this.tops[k] = Math.max(this.tops[k] || 0, top); }
-      m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m);
+      m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; m.renderOrder = mats[mat].map ? -1 : 0; this.group.add(m); // najpierw fasady: zasłaniają najwięcej
     }
     this.geos = null;
     // drzewa

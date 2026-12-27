@@ -9,7 +9,7 @@ export function unlock() {
     ctx = new A(); out = ctx.createGain(); out.gain.value = .7; out.connect(ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = noise; n.loop = true; f.type = 'lowpass'; f.frequency.value = 240; g.gain.value = .05; n.connect(f).connect(g).connect(out); n.start(); // szum miasta
-    const rn = ctx.createBufferSource(), rf = ctx.createBiquadFilter(); rainG = ctx.createGain(); rn.buffer = noise; rn.loop = true; rf.type = 'bandpass'; rf.frequency.value = 900; rf.Q.value = .35; rainG.gain.value = raining; rn.connect(rf).connect(rainG).connect(out); rn.start(0, .7);
+    const rn = ctx.createBufferSource(), rf = ctx.createBiquadFilter(); rainG = ctx.createGain(); rn.buffer = noise; rn.loop = true; rf.type = 'bandpass'; rf.frequency.value = 900; rf.Q.value = .35; rainG.gain.value = raining; rn.connect(rf).connect(rainG).connect(out); rn.start(0, .7); wingBuf = wingLoop();
   } catch { ctx = null; }
 }
 export function mute(v) { if (out) out.gain.value = v ? 0 : .7; }
@@ -30,7 +30,7 @@ function wingLoop() { // cztery machnięcia, każde trochę inne
 }
 export function wings(list) {
   if (!ctx || ctx.state !== 'running') return; const t = ctx.currentTime;
-  if (!voices.length) { if (!list.length) return; wingBuf = wingLoop(); for (let i = 0; i < VOICES; i++) { const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createPanner(); s.buffer = wingBuf; s.loop = true; g.gain.value = 0; p.panningModel = 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = 6; p.rolloffFactor = 1.3; s.connect(g).connect(p).connect(out); s.start(0, i * .13); voices.push({ s, g, p, id: null, free: 0 }); } }
+  if (!voices.length) { if (!list.length) return; wingBuf ||= wingLoop(); for (let i = 0; i < VOICES; i++) { const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createPanner(); s.buffer = wingBuf; s.loop = true; g.gain.value = 0; p.panningModel = 'equalpower'; p.distanceModel = 'inverse'; p.refDistance = 6; p.rolloffFactor = 1.3; s.connect(g).connect(p).connect(out); s.start(0, i * .13); voices.push({ s, g, p, id: null, free: 0 }); } }
   const want = list.slice(0, VOICES), ids = new Set(want.map(q => q.id)); for (const v of voices) if (v.id !== null && !ids.has(v.id)) { v.id = null; v.free = t + .15; v.g.gain.setTargetAtTime(0, t, .04); }
   for (const q of want) {
     let v = voices.find(k => k.id === q.id); const fresh = !v; if (fresh) { v = voices.find(k => k.id === null && k.free <= t); if (!v) continue; v.id = q.id; }

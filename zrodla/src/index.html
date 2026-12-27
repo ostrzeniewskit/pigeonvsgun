@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="pl"><head><meta charset="utf-8">
+<title>Gołąb kontra wiatrówka</title>
+<meta name="claude:search" content="Gra 3D dla wielu graczy w dużym mieście. Gołębie latają, udają zwykłe ptaki i próbują zadziobać strzelców, a strzelcy z wiatrówką szukają wśród stad fałszywych gołębi. Pokoje online z kodem, trening z komputerem. Multiplayer hide-and-seek, prop hunt, pigeon versus air rifle.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Titan+One&family=Rubik:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light;--ink:#1c2a33;--paper:#fff6e3;--red:#d8432b;--sky:#2f7fb8;--sun:#ffc64d}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#7dbbd8;color:var(--ink);font:16px/1.45 Rubik,Arial,sans-serif}
+#view{position:fixed;inset:0;width:100%;height:100%;display:block;outline:0}
+h1,h2{font-family:"Titan One",Rubik,sans-serif;font-weight:400;line-height:1;margin:0}
+h1{font-size:clamp(34px,4.4vw,54px);color:var(--red)}h2{font-size:32px}p{margin:0}
+button,input{font:inherit;color:inherit}
+button{min-height:46px;padding:0 18px;border:0;border-radius:10px;background:var(--ink);color:#fff;font-weight:700;cursor:pointer}
+button:hover{filter:brightness(1.15)}button:focus-visible,input:focus-visible{outline:3px solid var(--sky);outline-offset:2px}button:disabled{opacity:.5}
+.main{background:var(--red)}.quiet{background:#ead9b6;color:var(--ink)}
+input[type=text]{height:46px;width:100%;padding:0 14px;border:2px solid var(--ink);border-radius:10px;background:#fff}
+input[type=range]{width:100%;accent-color:var(--red);height:32px}input[type=checkbox]{width:22px;height:22px;accent-color:var(--red);flex:none}
+.sheet{position:fixed;inset:0 auto 0 0;width:min(480px,100%);padding:clamp(20px,4vh,44px) clamp(18px,3vw,40px);background:var(--paper);overflow-y:auto;display:flex;flex-direction:column;gap:16px;justify-content:safe center}
+.pick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pick button{height:auto;padding:14px;text-align:left;background:#f3e4c2;color:var(--ink);font-weight:400;font-size:15px;line-height:1.35;border:3px solid transparent}
+.pick b{display:block;font:400 25px/1.1 "Titan One",Rubik,sans-serif;margin-bottom:4px}
+.pick [aria-pressed=true]{border-color:var(--ink);background:var(--sun)}
+.row{display:flex;gap:10px}.row>*{flex:1}label{display:grid;gap:5px;font-weight:500}.check{display:flex;align-items:center;gap:10px;font-weight:400;min-height:36px}
+.step{display:grid;grid-template-columns:1fr 44px 34px 44px;align-items:center;gap:6px;padding:4px 0}.step button{min-height:44px;padding:0;font-size:22px;background:#ead9b6;color:var(--ink)}.step output{text-align:center;font:400 22px/1 "Titan One",Rubik,sans-serif}
+.wx{grid-template-columns:1fr 160px;align-items:center;font-weight:400;padding:4px 0}select{font:inherit;color:inherit;min-height:44px;padding:0 10px;border:2px solid var(--ink);border-radius:10px;background:#fff}
+#replay{display:none}[data-replay] #hud>*{visibility:hidden}[data-replay] #replay{display:block;visibility:visible;position:absolute;inset:0}#replay h2{position:absolute;top:16px;left:50%;translate:-50%;font-size:34px}#replay p{position:absolute;bottom:22px;font:400 24px/1 "Titan One",Rubik,sans-serif}#repG{left:20px}#repS{right:20px}#repSkip{position:absolute;bottom:14px;left:50%;translate:-50%;pointer-events:auto;text-shadow:none}#replay i{position:absolute;background:var(--paper);left:calc(50% - 2px);top:0;bottom:0;width:4px}@media(orientation:portrait){#replay i{left:0;width:100%;top:calc(50% - 2px);height:4px;bottom:auto}#replay #repG{bottom:calc(50% + 16px)}#replay #repS{right:auto;left:20px}#repSkip{translate:0;left:auto;right:14px}}
+.err{color:#a82a16;font-weight:500;min-height:1.4em}.small{font-size:14px;color:#5b5a50}
+#roomCode{font:400 54px/1 "Titan One",Rubik,sans-serif;letter-spacing:.08em;user-select:all}
+#players{list-style:none;margin:0;padding:0}#players li{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:2px solid #ead9b6}#players b{overflow:hidden;text-overflow:ellipsis}
+#hud{position:fixed;inset:0;pointer-events:none;color:#fff;text-shadow:0 1px 3px rgba(20,30,38,.85),0 0 1px #000;font-weight:500}
+#time{position:absolute;top:14px;left:50%;translate:-50%;font:400 38px/1 "Titan One",Rubik,sans-serif}
+#dist{position:absolute;top:56px;left:0;right:0;text-align:center}
+#stat{position:absolute;left:20px;bottom:20px;width:230px}#stat .track{height:12px;border-radius:6px;background:rgba(20,30,38,.6);overflow:hidden;margin:5px 0}#bar{height:100%;background:var(--sun)}[data-role=s] #bar{background:#ff6a4d}
+#map{position:absolute;right:16px;bottom:16px;width:170px;height:170px;border-radius:50%;border:3px solid #fff}
+#feed{position:absolute;right:18px;top:16px;text-align:right;font-size:15px}
+#toast{position:absolute;top:24%;left:12px;right:12px;text-align:center;font:400 30px/1.1 "Titan One",Rubik,sans-serif;opacity:0;transition:opacity .25s}#toast.on{opacity:1}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;translate:-50% -50%}#cross::before,#cross::after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}#cross::before{left:12px;width:2px;height:100%;clip-path:polygon(0 0,100% 0,100% 30%,0 30%,0 70%,100% 70%,100% 100%,0 100%)}#cross::after{top:12px;height:2px;width:100%;clip-path:polygon(0 0,30% 0,30% 100%,70% 100%,70% 0,100% 0,100% 100%,0 100%)}
+#cross.wide{width:var(--d);height:var(--d);border:2px solid #fff;border-radius:50%;box-shadow:0 0 2px #000}#cross.wide::before,#cross.wide::after{clip-path:none;left:50%;top:50%;width:4px;height:4px;translate:-50% -50%;border-radius:50%}
+#scope{position:absolute;inset:0;background:linear-gradient(#111,#111) center/1.5px 100% no-repeat,linear-gradient(#111,#111) center/100% 1.5px no-repeat,radial-gradient(circle closest-side at center,transparent 90%,rgba(5,8,10,.9) 92%,#05080a 94%)}
+#skill{white-space:pre-line}#keys button,#halt{-webkit-tap-highlight-color:transparent}
+#rush{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse,transparent 42%,rgba(8,16,26,.62))}
+#glare{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse,transparent 34%,rgba(255,250,232,.85))}
+#hurt{position:absolute;inset:0;opacity:0;background:radial-gradient(circle,transparent 35%,rgba(200,30,10,.75))}
+#hint{position:absolute;bottom:22px;left:270px;right:205px;display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;transition:opacity .8s;font-size:15px}#hint.gone{opacity:0}kbd{font:700 14px Rubik,Arial;background:rgba(20,30,38,.75);border-radius:5px;padding:3px 7px;text-shadow:none}
+.near #dist::after{content:"  Dziób teraz!";color:var(--sun)}
+#board,#over{position:absolute;left:50%;top:50%;translate:-50% -50%;width:min(520px,92vw);background:var(--paper);color:var(--ink);text-shadow:none;border-radius:14px;padding:22px;max-height:92vh;overflow-y:auto}
+.table div,#board div{display:grid;grid-template-columns:1.6fr 1fr 1.2fr .4fr;gap:8px;padding:7px 0;border-top:2px solid #ead9b6}.table .me,#board .me{font-weight:700}.table span,#board span{overflow:hidden;text-overflow:ellipsis}
+#over{display:grid;gap:10px}
+#pause{position:fixed;inset:0;background:rgba(24,38,48,.55);display:grid;place-items:center;padding:14px}#pause>div{max-height:100%;overflow-y:auto;width:min(420px,100%);background:var(--paper);border-radius:14px;padding:24px;display:grid;gap:14px}
+#film{display:block;width:100%;aspect-ratio:16/9;background:#1c2a33;border-radius:14px;flex:none}
+@media(min-width:761px){#film{position:fixed;left:calc(480px + (100vw - 480px)/2);top:50%;translate:-50% -50%;width:min(calc(100vw - 480px - 48px),calc((100dvh - 48px)*16/9),1280px)}}
+#pad,#keys,#halt{display:none}[data-touch] #pad{display:block;position:absolute;inset:0;pointer-events:auto;touch-action:none}
+#stick{position:fixed;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;border:3px solid rgba(255,255,255,.75);background:rgba(20,30,38,.3)}#stick.run{border-color:var(--sun)}#nib{position:absolute;inset:29px;border-radius:50%;background:rgba(255,255,255,.9)}
+[data-touch] #keys{display:grid;grid-template-columns:repeat(3,64px);gap:10px;position:absolute;right:max(14px,env(safe-area-inset-right));bottom:18px;pointer-events:none;direction:rtl}
+#keys button,#halt{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:0;background:rgba(20,30,38,.62);border:2px solid rgba(255,255,255,.7);color:#fff;font-size:14px;line-height:1.1}
+#keys button{width:64px;height:64px;border-radius:50%;direction:ltr}#keys [data-k=fire]{grid-area:1/1/3/3;width:112px;height:112px;place-self:center;background:rgba(216,67,43,.85);font-size:19px}#keys .on{background:var(--sun);color:var(--ink)}#keys .wait{opacity:.55}
+[data-touch] #halt{display:block;position:absolute;left:14px;top:12px;width:76px;height:44px;min-height:44px}
+[data-touch] #stat{left:14px;top:62px;bottom:auto;width:160px;font-size:14px}[data-touch] #skill{display:none}[data-touch] #map{top:10px;right:10px;bottom:auto;width:96px;height:96px}[data-touch] #feed{top:112px;right:12px;font-size:13px;max-width:45vw}
+[data-touch] #hint{display:flex;left:12px;right:12px;bottom:auto;top:82px;padding:0 100px 0 175px;font-size:13px}[data-touch] #toast{font-size:21px;top:32%}[data-touch] #time{font-size:28px}[data-touch] #dist{top:44px;font-size:14px}[data-touch] #scope{background-size:1px 100%,100% 1px,auto}
+@media(orientation:portrait){[data-touch] #hint{top:220px;padding:0}}
+@media(max-width:760px){#hint{display:none}#map{width:110px;height:110px}#stat{width:150px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head><body><div id="app" data-phase="menu">
+<canvas id="view" tabindex="-1"></canvas>
+<section id="menu" class="sheet">
+<!--DEMO--><video id="film" src="media/demo.mp4" poster="media/demo.jpg" muted loop playsinline controls preload="auto" aria-label="Demo gry: ta sama chwila z widoku gołębia i strzelca"></video><!--/DEMO-->
+  <h1>Gołąb kontra wiatrówka</h1>
+  <p>Gołębie mają pięć minut, żeby zadziobać albo osrać strzelców. Strzelcy muszą odróżnić graczy od zwykłych ptaków.</p>
+  <div class="pick"><button data-pick="g"><b>Gołąb</b>Udawaj bota, dziobaj, zrzucaj kupy.</button><button data-pick="s"><b>Strzelec</b>Wypatruj, strzelaj z wiatrówki albo strzelby. Gdy strzelców jest mniej niż gołębi, dostajesz broń szybkostrzelną.</button></div>
+  <label>Twoje imię<input type="text" id="nick" maxlength="14" autocomplete="off"></label>
+  <div><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
+  <button id="solo" class="main">Trening z komputerem</button>
+  <button id="host">Załóż pokój online</button>
+  <div class="row"><input type="text" id="code" placeholder="Kod pokoju" aria-label="Kod pokoju" maxlength="8" autocomplete="off"><button id="join">Dołącz</button></div>
+  <button class="vr quiet" hidden>Włącz gogle VR</button>
+  <p id="msg" class="err" role="status"></p><p id="where" class="small"></p>
+</section>
+<section id="lobby" class="sheet" hidden>
+  <h2>Pokój</h2><div id="roomCode"></div><button id="copy" class="quiet">Kopiuj kod</button>
+  <p>Podaj ten kod innym. Może grać do 12 osób, w dowolnym podziale na gołębie i strzelców.</p>
+  <div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div>
+  <div><p id="teams"></p><ul id="players"></ul></div>
+  <div id="hostOpts"><label class="check"><input type="checkbox" id="rot" checked>Zamieniaj role co rundę</label><label class="check"><input type="checkbox" id="ai" checked>Komputer zastępuje pustą drużynę</label><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
+  <button id="start" class="main">Zacznij grę</button><p id="waiting">Czekamy, aż gospodarz zacznie grę.</p>
+  <button class="vr quiet" hidden>Włącz gogle VR</button><button id="leave" class="quiet">Wyjdź z pokoju</button><p id="msgLobby" class="err" role="status"></p>
+</section>
+<div id="hud" hidden>
+  <div id="rush"></div><div id="glare"></div><div id="scope" hidden></div><div id="pad"><div id="stick" hidden><div id="nib"></div></div></div><div id="hurt"></div><div id="cross"></div><div id="time"></div><div id="dist"></div><div id="feed"></div><div id="toast" role="status"></div>
+  <div id="stat"><span id="lives"></span><div class="track"><div id="bar"></div></div><span id="barName"></span><br><span id="score"></span><br><b id="skill"></b></div>
+  <div id="hint"></div><canvas id="map" width="170" height="170"></canvas><div id="keys"></div><button id="halt">Przerwa</button><div id="board" hidden></div>
+  <div id="replay"><i></i><h2>Powtórka</h2><p id="repG"></p><p id="repS"></p><button id="repSkip">Pomiń (spacja)</button></div>
+  <div id="over" hidden><h2 id="overTitle"></h2><p id="overText"></p><div id="overTable" class="table"></div><p id="overNext"></p></div>
+</div>
+<div id="pause" hidden><div><h2>Przerwa</h2><button id="resume" class="main">Wróć do gry</button><button class="vr quiet" hidden>Włącz gogle VR</button>
+  <div><p>Rola od następnej rundy</p><div class="pick"><button data-pick="g"><b>Gołąb</b></button><button data-pick="s"><b>Strzelec</b></button></div></div>
+  <div id="pauseBots"><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
+  <label>Czułość myszy i strzałek<input type="range" id="sens" min="0.3" max="3" step="0.1"></label><button id="quit" class="quiet">Wyjdź do menu</button></div></div>
+</div>
+<!--SCRIPTS-->
+</body></html>

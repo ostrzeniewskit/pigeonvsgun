@@ -25,7 +25,8 @@ class PeerNet { // przeglądarka–przeglądarka przez WebRTC; zakładający pok
       n.peer.on('open', id => {
         n.id = host ? 'host' : id;
         if (host) { n.ready = true; clearTimeout(timer); ok(n); n.peer.on('connection', c => n.accept(c)); return; }
-        const c = n.up = n.peer.connect(PREFIX + code, { reliable: true, serialization: 'json' });
+        // reliable: false = bez kolejności: jeden zgubiony pakiet nie wstrzymuje następnych; spóźnione odrzuca onState
+        const c = n.up = n.peer.connect(PREFIX + code, { reliable: false, serialization: 'json' });
         c.on('open', () => { n.ready = true; clearTimeout(timer); ok(n); });
         c.on('data', d => { if (!d || typeof d !== 'object') return; if (d.full) { fail('Pokój jest pełny.'); n.lost?.('Pokój jest pełny.'); } else if (d.x) n.onLeave?.(String(d.f)); else if (d.s) n.onState?.(String(d.f), d.s); });
         c.on('close', () => { if (!n.closed) n.lost?.('Gospodarz zamknął pokój.'); });

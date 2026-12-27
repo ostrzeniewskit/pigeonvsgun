@@ -233,6 +233,7 @@ function send() {
 function onState(from, s) {
   if (!s || typeof s !== 'object' || remotes.size > 16) return; let r = remotes.get(from), T = num(s.t);
   if (!r) { r = { id: from, views: new Map(), buf: new Map(), seq: Math.max(0, ...(Array.isArray(s.e) ? s.e.map(e => num(e?.[0])) : [])) }; remotes.set(from, r); if (match.ph === 'play') feed(`${str(s.n, 14) || 'Ktoś'} dołącza`); }
+  if (T < r.T && r.T - T < 2) return; r.T = T; // starszy pakiet niż już znany
   r.pref = s.w === 's' ? 's' : 'g'; r.name = str(s.n, 14); r.host = !!s.m; r.seen = performance.now();
   if (s.m && !isHost()) {
     const o = T - performance.now() / 1000; offset = !synced || Math.abs(o - offset) > 1 ? o : Math.max(offset - .0003, o); synced = true; const m = s.m;
@@ -250,8 +251,9 @@ function onState(from, s) {
   for (const e of Array.isArray(s.e) ? s.e : []) if (Array.isArray(e) && num(e[0]) > r.seq) { r.seq = e[0]; apply(e.slice(1)); }
 }
 function onLeave(from) { const r = remotes.get(from); if (!r) return; for (const id of r.views.keys()) dropBody(id); remotes.delete(from); stale(); feed(`${r.name || 'Ktoś'} wychodzi`); }
-function interpolate() {
-  for (const r of remotes.values()) { const t = now() - clamp((r.late || 0) + .07, .11, .4); for (const [id, v] of r.views) {
+function interpolate(dt) {
+  for (const r of remotes.values()) { const want = clamp((r.late || 0) + .07, .11, .4); r.dly = r.dly === undefined ? want : r.dly + clamp(want - r.dly, -.06 * dt, .3 * dt); const t = now() - r.dly; // opóźnienie zmienia się płynnie, więc postacie nie cofają się po spóźnionym pakiecie
+    for (const [id, v] of r.views) {
     const b = r.buf.get(id); if (!b.length) continue; let i = b.length - 1; while (i > 0 && b[i].t > t) i--; const A = b[i], B = b[i + 1] || A, h = B.t - A.t, u = h > 0 ? clamp((t - A.t) / h, 0, 1) : 0, jump = Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z) > 14, w = jump ? 1 : u;
     v.x = lerp(A.x, B.x, w); v.y = lerp(A.y, B.y, w); v.z = lerp(A.z, B.z, w); if (h > 0 && !jump) { v.vx = (B.x - A.x) / h; v.vy = (B.y - A.y) / h; v.vz = (B.z - A.z) / h; }
     v.yaw = v.face = A.yaw + wrapAngle(B.yaw - A.yaw) * w; v.pitch = lerp(A.pitch, B.pitch, w); v.roll = lerp(A.roll, B.roll, w); v.mode = B.mode; v.speed = B.sp; v.ground = v.mode < 2; if (B.k && now() - v.peckT > .35) v.peckT = now();
@@ -619,7 +621,7 @@ function step(dt) {
     for (const [k, r] of remotes) if (net.online && performance.now() - r.seen > 15000) onLeave(k);
     if ((sendT -= dt) <= 0) { sendT = .05; send(); }
   }
-  interpolate(); const c = vr.on ? readVR(dt) : readDesktop(dt);
+  interpolate(dt); const c = vr.on ? readVR(dt) : readDesktop(dt);
   if (vr.on && match.ph === 'lobby' && isHost() && c.start) startRound();
   if (me && playing()) {
     if (vr.on) roomscale(); const world = { t, city, foes: null, sight: weather.now.sight, hidden: id => !!swarmOf(id) };

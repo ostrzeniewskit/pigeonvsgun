@@ -1,7 +1,7 @@
 // Dźwięki syntetyzowane w locie, bez plików.
 let ctx, out, noise, rainG, raining = 0;
 export const tap = { fn: null }; // podsłuch dla powtórki
-export function rain(v) { raining = v ? .16 : 0; if (rainG) rainG.gain.setTargetAtTime(raining, ctx.currentTime, .6); }
+export function rain(v) { raining = v ? .05 : 0; if (rainG) rainG.gain.setTargetAtTime(raining, ctx.currentTime, .6); }
 export function unlock() {
   if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
   const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
@@ -9,7 +9,7 @@ export function unlock() {
     ctx = new A(); out = ctx.createGain(); out.gain.value = .7; out.connect(ctx.destination);
     noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     const n = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = noise; n.loop = true; f.type = 'lowpass'; f.frequency.value = 240; g.gain.value = .05; n.connect(f).connect(g).connect(out); n.start(); // szum miasta
-    const rn = ctx.createBufferSource(), rf = ctx.createBiquadFilter(); rainG = ctx.createGain(); rn.buffer = noise; rn.loop = true; rf.type = 'highpass'; rf.frequency.value = 1500; rainG.gain.value = raining; rn.connect(rf).connect(rainG).connect(out); rn.start(0, .7);
+    const rn = ctx.createBufferSource(), rf = ctx.createBiquadFilter(); rainG = ctx.createGain(); rn.buffer = noise; rn.loop = true; rf.type = 'bandpass'; rf.frequency.value = 900; rf.Q.value = .35; rainG.gain.value = raining; rn.connect(rf).connect(rainG).connect(out); rn.start(0, .7);
   } catch { ctx = null; }
 }
 export function mute(v) { if (out) out.gain.value = v ? 0 : .7; }

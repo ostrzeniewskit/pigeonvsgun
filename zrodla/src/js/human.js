@@ -38,7 +38,7 @@ export class Human {
     const leg = x => { const p = new THREE.Group(); p.position.set(x, .86, 0); p.add(box(.17, .8, .2, '#3a4150', 0, -.4, 0), box(.18, .12, .32, '#2a2320', 0, -.8, -.05)); this.hips.add(p); return p; };
     this.l = leg(-.12); this.r = leg(.12);
     this.torso = new THREE.Group(); this.torso.position.y = .86; g.add(this.torso);
-    this.torso.add(box(.48, .6, .28, coat, 0, .3, 0), box(.5, .1, .3, '#2f2a26', 0, .02, 0), box(.14, .16, .04, '#00000', 0, 0, 0));
+    this.torso.add(box(.48, .6, .28, coat, 0, .3, 0), box(.5, .1, .3, '#2f2a26', 0, .02, 0), box(.14, .16, .04, '#000000', 0, 0, 0));
     this.torso.children.pop(); this.torso.add(box(.13, .14, .05, '#d9c79a', -.13, .4, -.15), box(.13, .14, .05, '#d9c79a', .13, .4, -.15));
     const h = this.head = new THREE.Group(); h.position.y = .72; this.torso.add(h);
     h.add(box(.23, .26, .24, skin, 0, .1, 0), box(.05, .06, .05, '#d99c78', 0, .08, -.14), box(.16, .045, .04, '#6b4a33', 0, .02, -.13), box(.27, .1, .28, '#5a4a38', 0, .25, .01), box(.24, .025, .14, '#4a3c2e', 0, .215, -.19));

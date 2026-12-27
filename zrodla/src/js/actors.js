@@ -32,9 +32,9 @@ export function stepPigeon(a, c, dt, city) {
     if (l > .15) {
       mx /= l; mz /= l; a.face = turnTo(a.face, yawOf(mx, mz), dt * 9); a.mode = 1; a.speed = sp;
       const nx = clamp(a.x + mx * sp * dt, -LIMIT, LIMIT), nz = clamp(a.z + mz * sp * dt, -LIMIT, LIMIT);
-      if (city.H(nx, a.z) < a.y + .4) a.x = nx; if (city.H(a.x, nz) < a.y + .4) a.z = nz;
+      if (city.H(nx, a.z, a.y) < a.y + .4) a.x = nx; if (city.H(a.x, nz, a.y) < a.y + .4) a.z = nz;
     }
-    const h = city.H(a.x, a.z); if (h < a.y - .5) { a.ground = false; a.vx = mx * 3; a.vz = mz * 3; a.vy = 0; } else a.y = h;
+    const h = city.H(a.x, a.z, a.y); if (h < a.y - .5) { a.ground = false; a.vx = mx * 3; a.vz = mz * 3; a.vy = 0; } else a.y = h;
     if (c.up > .2) { a.ground = false; a.vy = 5.5; a.vx = d.x * 4 * Math.max(0, c.fwd); a.vz = d.z * 4 * Math.max(0, c.fwd); a.y += .05; }
     return;
   }
@@ -45,10 +45,10 @@ export function stepPigeon(a, c, dt, city) {
   let wx = d.x * sp + rx * c.side * 5, wy = d.y * sp, wz = d.z * sp + rz * c.side * 5; if (c.fwd <= .1) wy = Math.min(wy, 0) - (c.fwd < -.1 ? .8 : tuck ? 3.2 : 1.3); wy += c.up * 6.5; wy = clamp(wy, tuck ? -26 : -22, 7.5);
   a.vx = damp(a.vx, wx, 2.8, dt); a.vy = damp(a.vy, wy, 3.4, dt); a.vz = damp(a.vz, wz, 2.8, dt);
   const nx = a.x + a.vx * dt, nz = a.z + a.vz * dt;
-  const hx = city.H(nx, a.z); if (Math.abs(nx) > LIMIT || hx > a.y + .7) a.vx *= -.15; else a.x = nx;
-  const hz = city.H(a.x, nz); if (Math.abs(nz) > LIMIT || hz > a.y + .7) a.vz *= -.15; else a.z = nz;
-  a.y += a.vy * dt; if (a.y > 118) { a.y = 118; a.vy = Math.min(0, a.vy); }
-  const h = city.H(a.x, a.z); a.speed = Math.hypot(a.vx, a.vy, a.vz);
+  const hx = Math.max(city.H(nx, a.z, a.y), city.H((a.x + nx) / 2, a.z, a.y)); if (Math.abs(nx) > LIMIT || hx > a.y + .7) a.vx *= -.15; else a.x = nx;
+  const hz = Math.max(city.H(a.x, nz, a.y), city.H(a.x, (a.z + nz) / 2, a.y)); if (Math.abs(nz) > LIMIT || hz > a.y + .7) a.vz *= -.15; else a.z = nz;
+  const y0 = a.y, top = city.ceil(a.x, y0, a.z, .66); a.y += a.vy * dt; if (a.y > top) { a.y = top; a.vy = Math.min(0, a.vy); } if (a.y > 118) { a.y = 118; a.vy = Math.min(0, a.vy); }
+  const h = city.H(a.x, a.z, y0); a.speed = Math.hypot(a.vx, a.vy, a.vz);
   if (a.y <= h) { a.y = h; if (a.vy < 1) { if (a.speed < 10 || c.fwd <= .1) { a.ground = true; a.face = c.yaw; } a.vy = Math.max(0, a.vy); } }
   a.face = turnTo(a.face, c.yaw, dt * 10); a.roll = damp(a.roll, clamp(turn / Math.max(dt, .004) * .28, -.8, .8), 6, dt);
   a.mode = tuck ? 4 : a.vy < -1.6 || (c.fwd <= .1 && c.up <= .1 && c.fwd > -.1) ? 3 : 2;
@@ -68,19 +68,19 @@ export function stepHunter(a, c, dt, city) {
   else if (l > .01) { const add = B.cap * Math.min(1, l) - (a.vx * mx + a.vz * mz); if (add > 0) { const q = Math.min(add, B.accel * dt); a.vx += mx * q; a.vz += mz * q; } }
   const v = Math.hypot(a.vx, a.vz); if (v > B.max) { a.vx *= B.max / v; a.vz *= B.max / v; } a.speed = Math.min(v, B.max);
   moveHunter(a, a.vx * dt, a.vz * dt, city);
-  const h = foot(a.x, a.z, city);
+  const h = foot(a.x, a.z, city, a.y);
   if (a.ground) { if (h < a.y - .6) a.ground = false; else a.y = Math.abs(h - a.y) < .02 ? h : damp(a.y, h, 22, dt); }
-  if (!a.ground) { a.vy -= 14 * dt; a.y += a.vy * dt; if (a.y <= h) { a.y = h; a.vy = 0; a.ground = true; a.gt = 0; } }
+  if (!a.ground) { const top = city.ceil(a.x, a.y, a.z, 1.8); a.vy -= 14 * dt; a.y += a.vy * dt; if (a.y > top) { a.y = Math.max(h, top); a.vy = Math.min(0, a.vy); } if (a.y <= h) { a.y = h; a.vy = 0; a.ground = true; a.gt = 0; } }
 }
-const foot = (x, z, city) => { const r = .28; return Math.max(city.H(x, z), city.H(x + r, z), city.H(x - r, z), city.H(x, z + r), city.H(x, z - r)); };
-export function moveHunter(a, dx, dz, city) { const st = a.ground ? .58 : .3; const nx = clamp(a.x + dx, -LIMIT, LIMIT); if (foot(nx, a.z, city) <= a.y + st) a.x = nx; else a.vx = 0; const nz = clamp(a.z + dz, -LIMIT, LIMIT); if (foot(a.x, nz, city) <= a.y + st) a.z = nz; else a.vz = 0; }
+const foot = (x, z, city, y) => { const r = .28; return Math.max(city.H(x, z, y), city.H(x + r, z, y), city.H(x - r, z, y), city.H(x, z + r, y), city.H(x, z - r, y)); };
+export function moveHunter(a, dx, dz, city) { const st = a.ground ? .58 : .3; const nx = clamp(a.x + dx, -LIMIT, LIMIT); if (foot(nx, a.z, city, a.y) <= a.y + st) a.x = nx; else a.vx = 0; const nz = clamp(a.z + dz, -LIMIT, LIMIT); if (foot(a.x, nz, city, a.y) <= a.y + st) a.z = nz; else a.vz = 0; }
 
 export const ctl = () => ({ yaw: 0, pitch: 0, fwd: 0, side: 0, up: 0, boost: false, jump: false, aim: false, fire: false, peck: false, drop: false, skill: false, tapJ: false, tapC: false });
 
 /** Gdzie spadnie kupa zrzucona teraz: tor z prędkością ptaka i grawitacją. */
 export function dropPoint(a, city, floor = -1) {
   const vx = a.vx * .85, vz = a.vz * .85; let x = a.x, y = a.y + .1, z = a.z, vy = Math.min(0, a.vy * .5), t = 0;
-  for (; t < 6; t += .04) { vy -= RULES.dropG * .04; x += vx * .04; y += vy * .04; z += vz * .04; if (y <= Math.max(floor, city.H(x, z))) break; }
+  for (; t < 6; t += .04) { vy -= RULES.dropG * .04; const was = y; x += vx * .04; y += vy * .04; z += vz * .04; if (y <= Math.max(floor, city.H(x, z, was))) break; }
   return { x, y, z, t };
 }
 
@@ -88,7 +88,7 @@ export function dropPoint(a, city, floor = -1) {
 export function flyTo(a, c, T, dt, city, rate = 3) {
   const dx = T.x - a.x, dz = T.z - a.z, dy = T.y - a.y, h = Math.hypot(dx, dz), D = Math.hypot(h, dy);
   c.yaw = turnTo(c.yaw, yawOf(dx, dz), rate * dt); c.fwd = h > .6 || Math.abs(dy) > 2 ? 1 : 0; c.side = 0; let p = Math.atan2(dy, h + .01), up = 0;
-  const f = dirOf(c.yaw, 0); let need = -1; for (const q of [2.5, 5, 9, 14]) if (q < h + 1.5) need = Math.max(need, city.H(a.x + f.x * q, a.z + f.z * q) + 1.6 - a.y);
+  const f = dirOf(c.yaw, 0); let need = -1; for (const q of [2.5, 5, 9, 14]) if (q < h + 1.5) need = Math.max(need, city.H(a.x + f.x * q, a.z + f.z * q, a.y) + (a.y < 2.4 ? .6 : 1.6) - a.y);
   if (need > 0) { p = 1.0; up = 1; if (need > 5) c.fwd = -1; } c.pitch = clamp(p, -1.2, 1.2); c.up = a.ground ? 1 : up; if (D < 5 && need <= 0) c.fwd = Math.min(c.fwd, .3); return D;
 }
 
@@ -106,13 +106,15 @@ export class PigeonAI {
       if (a.ground && D < 9) { c.up = 0; this.st = 'sit'; this.until = t + 6 + Math.random() * 12; } else if (t > (this.stuck ||= t + 40)) { this.goal = near(28, 55); this.stuck = 0; }
     } else if (this.st === 'sit') {
       this.stuck = 0; const w = Math.floor(t / 1.6 + a.x); c.fwd = w % 3 === 0 ? 1 : 0; if (w !== this.w) { this.w = w; c.yaw += (Math.random() - .5) * 3; } if (w % 3 === 1 && Math.random() < dt * 2) c.peck = true;
-      if (t > this.until) { this.goal = null; if (Math.random() < .2) { this.st = 'bomb'; this.until = t + 13; } else if (Math.random() < .6 || dist3(H, a) < 20) { this.st = 'dive'; this.until = t + 14; this.n = 1 + (Math.random() * 2 | 0); c.skill = Math.random() < .3; } else this.st = 'roam'; }
+      if (t > this.until) { this.goal = null; if (Math.random() < .2) { this.st = 'bomb'; this.until = t + 13; } else if (Math.random() < .6 || dist3(H, a) < 20) { this.st = 'dive'; this.via = null; this.until = t + 14; this.n = 1 + (Math.random() * 2 | 0); c.skill = Math.random() < .3; } else this.st = 'roam'; }
     } else if (this.st === 'bomb') { // nalot: przelot nad głową strzelca i zrzut
       flyTo(a, c, { x: H.x, y: H.y + 10, z: H.z }, dt, city, 3); if (!a.ground) c.fwd = Math.max(c.fwd, .8); const p = dropPoint(a, city, H.y + 1.6);
       if (!a.ground && a.y > H.y + 4 && Math.hypot(p.x - H.x - (H.vx || 0) * p.t * .6, p.z - H.z - (H.vz || 0) * p.t * .6) < .9 && t - a.dropT > RULES.dropGap) { c.drop = true; this.st = 'flee'; this.goal = near(45, 75); this.until = t + 7; }
       if (t > this.until) { this.st = 'flee'; this.goal = near(45, 75); this.until = t + 6; }
     } else if (this.st === 'dive') {
-      const D = flyTo(a, c, { x: H.x, y: H.y + 1.5, z: H.z }, dt, city, 4); c.boost = D < 26 && D > 5; if (a.ground && D > 2.5) c.up = 1;
+      // strzelec pod wiatą: najpierw nisko od strony ulicy, dopiero potem pod dach
+      const s = city.under(H.x, H.y + 1, H.z), out = s && !(a.y < 2.2 && (city.under(a.x, a.y, a.z) === s || Math.hypot(a.x - s.front.x, a.z - s.front.z) < 3)) && this.via !== s; if (s && !out) this.via = s; else if (!s) this.via = null;
+      const dist = flyTo(a, c, out ? { x: s.front.x, y: 1.3, z: s.front.z } : { x: H.x, y: H.y + (s ? 1 : 1.5), z: H.z }, dt, city, 4), D = out ? 99 : dist; c.boost = D < 26 && D > 5; if (a.ground && D > 2.5) c.up = 1;
       if (D < RULES.peckRange && t - a.peckT > .8) { c.peck = true; if (--this.n <= 0) { this.st = 'flee'; this.goal = near(45, 75); this.until = t + 7; } } if (t > this.until) { this.st = 'flee'; this.goal = near(45, 75); this.until = t + 6; }
     } else { c.boost = true; const D = flyTo(a, c, { ...this.goal, y: this.goal.y + 9 }, dt, city); c.boost = D > 12; if (D < 8 || t > this.until) { this.st = 'roam'; this.goal = null; } }
     return c;

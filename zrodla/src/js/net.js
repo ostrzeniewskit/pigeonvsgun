@@ -6,6 +6,7 @@ export const newCode = () => Array.from({ length: 5 }, () => 'ABCDEFGHJKLMNPRSTU
 export const cleanCode = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
 export const inClaude = () => typeof window.claude?.use === 'function';
 
+// whole: odbiorca widzi tylko ostatni stan, więc każdy musi być pełny.
 export class Solo { constructor() { this.id = 'ja'; this.code = ''; this.online = false; } send() { } isHost() { return true; } close() { } }
 
 class PeerNet { // przeglądarka–przeglądarka przez WebRTC; zakładający pokój przekazuje pakiety
@@ -49,7 +50,7 @@ class PeerNet { // przeglądarka–przeglądarka przez WebRTC; zakładający pok
 }
 
 class RoomNet { // wewnątrz claude.ai: obecność w nazwanym pokoju artefaktu
-  constructor() { this.online = true; this.seen = new Map(); this.old = new Map(); }
+  constructor() { this.online = this.whole = true; this.seen = new Map(); this.old = new Map(); }
   static async open(code, host) {
     const room = await Promise.race([window.claude.use('room'), new Promise(r => setTimeout(r, 25000, null))]);
     if (!room) throw new Error('Tu nie da się połączyć graczy. Zaloguj się na claude.ai i spróbuj ponownie.');

@@ -5,9 +5,9 @@ import { rng, dirOf } from './util.js';
 // sight: z ilu metrów strzelec sterowany przez komputer wypatrzy gołębia
 export const WEATHER = {
   dzien: { name: 'Dzień', fog: ['#efd3a6', 90, 640], hemi: ['#cfe6f5', '#a58a66', 1.75], sun: ['#ffe0ae', 3.1], sky: 'day', city: 0, sight: 75 },
-  mgla: { name: 'Mgła', dim: true, fog: ['#c9cfcf', 6, 88], hemi: ['#e4ecee', '#a39c8f', 2.3], sun: ['#fff0d8', .5], city: .25, sight: 36 },
+  mgla: { name: 'Mgła', dim: true, flat: true, fog: ['#c9cfcf', 6, 88], hemi: ['#e4ecee', '#a39c8f', 2.3], sun: ['#fff0d8', .5], city: .25, sight: 36 },
   noc: { name: 'Noc', fog: ['#131f3d', 30, 330], hemi: ['#6f8fd0', '#20263e', .85], sun: ['#9db8ff', .75], sky: 'night', city: 1, sight: 40, torch: true },
-  deszcz: { name: 'Deszcz', fog: ['#87939c', 24, 250], hemi: ['#c3d0da', '#77736b', 1.75], sun: ['#dfe7ee', .45], city: .5, sight: 52, rain: true },
+  deszcz: { name: 'Deszcz', flat: true, fog: ['#87939c', 24, 250], hemi: ['#c3d0da', '#77736b', 1.75], sun: ['#dfe7ee', .45], city: .5, sight: 52, rain: true },
 };
 const N = 1500, BOX = 34, CONES = 14;
 
@@ -34,7 +34,8 @@ export class Weather {
   set(kind) {
     if (!WEATHER[kind] || kind === this.kind) return false; this.kind = kind; const w = WEATHER[kind], { scene, sun, hemi } = this;
     scene.fog.color.set(w.fog[0]); scene.fog.near = w.fog[1]; scene.fog.far = w.fog[2]; scene.background = w.sky ? this.skies[w.sky] : new THREE.Color(w.fog[0]);
-    hemi.color.set(w.hemi[0]); hemi.groundColor.set(w.hemi[1]); hemi.intensity = w.hemi[2]; sun.color.set(w.sun[0]); sun.intensity = w.sun[1];
+    hemi.color.set(w.hemi[0]); hemi.groundColor.set(w.hemi[1]); hemi.intensity = w.hemi[2]; sun.color.set(w.sun[0]); sun.intensity = w.sun[1]; sun.castShadow = !w.flat; // przy zachmurzonym niebie słońce nie rzuca cieni
+   
     for (const m of this.city.lit) m.emissiveIntensity = w.city; this.rain.visible = !!w.rain; this.pools.visible = this.halos.visible = w.city > 0 && !w.dim; this.pools.material.opacity = w.city * .42; this.halos.material.opacity = Math.min(1, w.city * .9); return true;
   }
   frame(eye, t) { if (this.rain.visible) { this.rain.material.uniforms.eye.value.copy(eye); this.rain.material.uniforms.time.value = t % 3400; } }

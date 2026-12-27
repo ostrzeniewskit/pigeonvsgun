@@ -8,16 +8,28 @@ import { Solo, openRoom, newCode, cleanCode } from './net.js';
 import { RULES, WEAPONS, gunOf, gunLvl, SKILL, EYE, HIDE, eyeOf, makeActor, stepPigeon, stepHunter, BHOP, moveHunter, PigeonAI, HunterAI, ctl, flyTo, dropPoint } from './actors.js';
 import { Weather, WEATHER } from './weather.js';
 import { Replay } from './replay.js';
+import { Quality } from './quality.js';
 import { clamp, lerp, damp, dirOf, yawOf, wrapAngle, hash, strHash, dist3 } from './util.js';
 
 const $ = id => document.getElementById(id);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /* ================= scena ================= */
+// Cień miasta: blisko oka cztery próbki, a dziewięć tylko na krawędzi cienia, daleko jedna (zamiast kilkunastu wszędzie).
+THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/(#else[^\n]*\s*)shadow = texture2DCompare\( shadowMap, shadowCoord\.xy, shadowCoord\.z \);/, `$1
+			if ( gl_FragCoord.w > .006 ) {
+				vec2 sp = shadowCoord.xy * shadowMapSize, sf = fract( sp ), st = 1. / shadowMapSize, sb = ( floor( sp ) + .5 ) * st; float sz = shadowCoord.z;
+				float s00 = texture2DCompare( shadowMap, sb - st, sz ), s20 = texture2DCompare( shadowMap, sb + vec2( st.x, - st.y ), sz ), s02 = texture2DCompare( shadowMap, sb + vec2( - st.x, st.y ), sz ), s22 = texture2DCompare( shadowMap, sb + st, sz ), sum = s00 + s20 + s02 + s22;
+				if ( sum < .5 || sum > 3.5 ) shadow = sum * .25;
+				else {
+					float s10 = texture2DCompare( shadowMap, sb - vec2( 0., st.y ), sz ), s01 = texture2DCompare( shadowMap, sb - vec2( st.x, 0. ), sz ), s11 = texture2DCompare( shadowMap, sb, sz ), s21 = texture2DCompare( shadowMap, sb + vec2( st.x, 0. ), sz ), s12 = texture2DCompare( shadowMap, sb + vec2( 0., st.y ), sz );
+					vec3 wx = vec3( 1. - sf.x, 1., sf.x ) * .5; shadow = dot( vec3( dot( vec3( s00, s10, s20 ), wx ), dot( vec3( s01, s11, s21 ), wx ), dot( vec3( s02, s12, s22 ), wx ) ), vec3( 1. - sf.y, 1., sf.y ) * .5 );
+				}
+			} else shadow = texture2DCompare( shadowMap, shadowCoord.xy, shadowCoord.z );`);
 const renderer = new THREE.WebGLRenderer({ canvas: $('view'), antialias: true, powerPreference: 'high-performance' });
-const coarse = matchMedia('(pointer:coarse)').matches; let ratio = Math.min(devicePixelRatio, coarse ? 1.3 : 1.75); renderer.setPixelRatio(ratio);
+const coarse = matchMedia('(pointer:coarse)').matches;
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.12;
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.xr.enabled = true; renderer.shadowMap.autoUpdate = false;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.BasicShadowMap; renderer.xr.enabled = true; renderer.shadowMap.autoUpdate = false;
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(72, 1, .05, 950), rig = new THREE.Group();
 rig.add(camera); scene.add(rig); scene.background = skyTexture(); scene.fog = new THREE.Fog('#efd3a6', 90, 640);
 const hemi = new THREE.HemisphereLight('#cfe6f5', '#a58a66', 1.75); scene.add(hemi);
@@ -33,13 +45,14 @@ const blobs = (() => {
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; const N = 160, m = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), N), M = new THREE.Matrix4(); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); let n = 0;
   return {
     begin() { n = 0; },
-    add(x, y, z, r, eye) { if (n >= N || Math.abs(x - eye.x) > 90 || Math.abs(z - eye.z) > 90) return; const h = city.H(x, z), k = 1 - (y - h) / 26; if (k <= .05) return; M.makeScale(r * k, 1, r * k); M.setPosition(x, h + .05, z); m.setMatrixAt(n++, M); },
+    add(x, y, z, r, eye) { if (n >= N || Math.abs(x - eye.x) > 90 || Math.abs(z - eye.z) > 90) return; const h = city.H(x, z, y), k = 1 - (y - h) / 26; if (k <= .05) return; M.makeScale(r * k, 1, r * k); M.setPosition(x, h + .05, z); m.setMatrixAt(n++, M); },
     end() { m.count = n; m.visible = n > 0; if (n) { m.instanceMatrix.clearUpdateRanges(); m.instanceMatrix.addUpdateRange(0, n * 16); m.instanceMatrix.needsUpdate = true; } }
   };
 })();
 const botPos = Array.from({ length: NB }, () => ({ x: 0, y: -99, z: 0, live: false }));
 const resize = () => { if (renderer.xr.isPresenting) return; renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
 addEventListener('resize', resize); resize();
+const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize);
 
 /* ================= stan ================= */
 const store = { get: k => { try { return localStorage.getItem('golab.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('golab.' + k, v); } catch { } } };
@@ -63,18 +76,18 @@ const feathers = (() => {
   for (let i = 0; i < N; i++) m.setColorAt(i, new THREE.Color(['#cdd2dc', '#8f96a5', '#ffffff', '#4a4e58'][i % 4]));
   let busy = 1; return { burst(x, y, z, n, dust) { busy = 6; for (let i = 0; i < n; i++) { const q = p[k++ % N], a = Math.random() * 6.28, s = 1 + Math.random() * 3; Object.assign(q, { x, y, z, vx: Math.cos(a) * s, vy: 1 + Math.random() * 3, vz: Math.sin(a) * s, life: dust ? .5 : 3 + Math.random() * 2, r: Math.random() * 6, s: dust ? .3 : 1 }); } },
     clear() { busy = 1; for (const q of p) q.life = 0; },
-    step(dt, t) { if (busy < 0) return; busy -= dt; for (let i = 0; i < N; i++) { const q = p[i]; if (q.life > 0) { q.life -= dt; q.vx *= 1 - 2 * dt; q.vz *= 1 - 2 * dt; q.vy = Math.max(-.8, q.vy - 7 * dt); q.x += (q.vx + Math.sin(t * 3 + q.r) * .5) * dt; q.y = Math.max(city.H(q.x, q.z) + .03, q.y + q.vy * dt); q.z += q.vz * dt; D.position.set(q.x, q.y, q.z); D.rotation.set(t * 2 + q.r, q.r, t + q.r); D.scale.setScalar(q.s * Math.min(1, q.life)); } else D.scale.setScalar(0); D.updateMatrix(); m.setMatrixAt(i, D.matrix); } m.instanceMatrix.needsUpdate = true; } };
+    step(dt, t) { if (busy < 0) return; busy -= dt; for (let i = 0; i < N; i++) { const q = p[i]; if (q.life > 0) { q.life -= dt; q.vx *= 1 - 2 * dt; q.vz *= 1 - 2 * dt; q.vy = Math.max(-.8, q.vy - 7 * dt); q.x += (q.vx + Math.sin(t * 3 + q.r) * .5) * dt; q.y = Math.max(city.H(q.x, q.z, q.y) + .03, q.y + q.vy * dt); q.z += q.vz * dt; D.position.set(q.x, q.y, q.z); D.rotation.set(t * 2 + q.r, q.r, t + q.r); D.scale.setScalar(q.s * Math.min(1, q.life)); } else D.scale.setScalar(0); D.updateMatrix(); m.setMatrixAt(i, D.matrix); } m.instanceMatrix.needsUpdate = true; } };
 })();
 const corpses = Array.from({ length: 10 }, () => ({ t: -99 })); let corpseK = 0;
 const drop = (x, y, z, yaw) => Object.assign(corpses[corpseK++ % 10], { x, y, z, yaw, vy: 1.5, t: now(), spin: 0 });
-const pellets = Array.from({ length: 72 }, () => { const m = new THREE.Mesh(new THREE.BoxGeometry(.03, .03, 1.6), new THREE.MeshBasicMaterial({ color: '#fff3c4' })); m.visible = false; scene.add(m); return { m, on: false }; });
+const pelletG = new THREE.BoxGeometry(.03, .03, 1.6), pelletM = new THREE.MeshBasicMaterial({ color: '#fff3c4' }), pellets = Array.from({ length: 72 }, () => { const m = new THREE.Mesh(pelletG, pelletM); m.visible = false; scene.add(m); return { m, on: false }; });
 // kupy: spadające kulki i plamy (wspólne dla graczy i botów, żeby zrzut nie zdradzał gracza)
-const WHITE = new THREE.MeshLambertMaterial({ color: '#f4f2e6' }), drops = Array.from({ length: 30 }, () => { const m = new THREE.Mesh(new THREE.SphereGeometry(.075, 8, 6), WHITE); m.visible = false; scene.add(m); return { m, on: false }; });
-const replay = new Replay({ scene, renderer, city, birds, blobs, weather, pellets, drops, feathers, play: sfx.play, eye: EYE });
+const WHITE = new THREE.MeshLambertMaterial({ color: '#f4f2e6' }), dropG = new THREE.SphereGeometry(.075, 8, 6), drops = Array.from({ length: 30 }, () => { const m = new THREE.Mesh(dropG, WHITE); m.visible = false; scene.add(m); return { m, on: false }; });
+const replay = new Replay({ scene, renderer, city, birds, blobs, weather, pellets, drops, feathers, play: sfx.play, eye: EYE, cull: cam => cull(cam) });
 { const burst = feathers.burst; feathers.burst = (...a) => { replay.log('f', a, now()); burst(...a); }; const skip = new Set(['hit', 'bad', 'reveal', 'reload', 'win', 'flap', 'coo']); sfx.tap.fn = (n, p) => { if (!skip.has(n)) replay.log('s', [n, p], now()); }; }
-const splats = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 9).rotateX(-Math.PI / 2), WHITE, 120); splats.frustumCulled = false; splats.receiveShadow = true; scene.add(splats); let splatK = 0;
+const splats = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 9).rotateX(-Math.PI / 2), WHITE.clone(), 120); splats.frustumCulled = false; splats.receiveShadow = true; scene.add(splats); let splatK = 0;
 { const z = new THREE.Matrix4().makeScale(0, 0, 0); for (let i = 0; i < 120; i++) splats.setMatrixAt(i, z); }
-function splat(x, y, z) { const M = new THREE.Matrix4(); for (const [dx, dz, r] of [[0, 0, .2], [.2, .07, .08], [-.13, .19, .07]]) { M.makeScale(r, 1, r * .85).setPosition(x + dx, city.H(x + dx, z + dz) + .035, z + dz); if (Math.abs(M.elements[13] - y) < .5) splats.setMatrixAt(splatK++ % 120, M); } splats.instanceMatrix.needsUpdate = true; sfx.play('splat', { x, y, z }); }
+function splat(x, y, z) { const M = new THREE.Matrix4(); for (const [dx, dz, r] of [[0, 0, .2], [.2, .07, .08], [-.13, .19, .07]]) { M.makeScale(r, 1, r * .85).setPosition(x + dx, city.H(x + dx, z + dz, y + .1) + .035, z + dz); if (Math.abs(M.elements[13] - y) < .5) splats.setMatrixAt(splatK++ % 120, M); } splats.instanceMatrix.needsUpdate = true; sfx.play('splat', { x, y, z }); }
 /** Wspomaganie zrzutu: strzelec, w którego kupa trafi po lekkiej korekcie toru, albo null. */
 // Strzał z siadu: kupa leci tam, gdzie gołąb patrzy, a startuje tuż za krawędzią dachu.
 function perchShot(a) {
@@ -92,9 +105,9 @@ function stepDrops(dt) {
   for (const d of drops) {
     if (!d.on) continue; const n = Math.ceil(dt / .012), h = dt / n; let end = (d.life -= dt) <= 0;
     for (let i = 0; i < n && !end; i++) {
-      d.vy -= RULES.dropG * h; d.x += d.vx * h; d.y += d.vy * h; d.z += d.vz * h;
+      const was = d.y; d.vy -= RULES.dropG * h; d.x += d.vx * h; d.y += d.vy * h; d.z += d.vz * h;
       if (d.own && match.ph === 'play') for (const s of byRole('s')) if (!s.dead && d.y > s.y + .2 && d.y < s.y + 1.95 && Math.hypot(d.x - s.x, d.z - s.z) < (d.own.ai ? .55 : .9)) { emit('O', d.own.id, s.id, d.x, d.y, d.z); end = true; break; }
-      if (!end && d.y <= city.H(d.x, d.z)) { splat(d.x, city.H(d.x, d.z), d.z); end = true; }
+      const floor = city.H(d.x, d.z, was); if (!end && d.y <= floor) { splat(d.x, floor, d.z); end = true; }
     }
     d.m.position.set(d.x, d.y, d.z); if (end) d.on = d.m.visible = false;
   }
@@ -112,7 +125,7 @@ const swarms = Array.from({ length: SWARMS }, (_, n) => ({ on: false, base: SLOT
 const swarmOf = id => swarms.find(s => s.on && s.id === id);
 function summon(id, x, y, z, seed) {
   const s = swarms.find(q => !q.on) || swarms.reduce((a, b) => a.t0 < b.t0 ? a : b), a = views().find(v => v.id === id), tint = strHash(id + (a?.name || '')) % 999;
-  Object.assign(s, { on: true, id, seed, t0: now(), c: { x, y, z }, yaw: a?.face || 0, dead: new Set() }); for (let k = 0; k < SWARM; k++) { birds.tint(s.base + k, tint); s.pos[k].live = false; } for (const k of birds.all) if (k.instanceColor) k.instanceColor.needsUpdate = true;
+  Object.assign(s, { on: true, id, seed, t0: now(), c: { x, y, z }, yaw: a?.face || 0, dead: new Set() }); for (let k = 0; k < SWARM; k++) { birds.tint(s.base + k, tint); s.pos[k].live = false; }
 }
 function drawSwarms(dt, t, eye) {
   for (const s of swarms) {
@@ -173,7 +186,7 @@ function bodyFor(a) {
   const key = a.role + '|' + a.name; let b = bodies.get(a.id); if (b && b.key === key) return b; if (b) dropBody(a.id);
   b = { key, role: a.role }; const h = strHash(a.id + a.name);
   if (a.role === 's') { b.human = new Human(h); scene.add(b.human.group); } else { b.slot = freeSlots.shift(); if (b.slot !== undefined) birds.tint(b.slot, h % 999); }
-  b.label = label(a.name || 'Gracz', a.role === 's' ? '#ffd9a8' : '#bfe8ff'); bodies.set(a.id, b); if (birds.body.instanceColor) for (const k of birds.all) if (k.instanceColor) k.instanceColor.needsUpdate = true; return b;
+  b.label = label(a.name || 'Gracz', a.role === 's' ? '#ffd9a8' : '#bfe8ff'); bodies.set(a.id, b); return b;
 }
 function dropBody(id) { const b = bodies.get(id); if (!b) return; if (b.human) scene.remove(b.human.group); if (b.slot !== undefined) { birds.hide(b.slot); freeSlots.push(b.slot); } scene.remove(b.label); b.label.material.map.dispose(); b.label.material.dispose(); bodies.delete(id); }
 
@@ -225,26 +238,33 @@ let toastT = 0, toastText = ''; function toast(s) { toastText = s; toastT = 2.6;
 /* ================= sieć ================= */
 const num = (v, d = 0) => Number.isFinite(v) ? v : d, str = (v, n) => String(v ?? '').slice(0, n);
 const slim = o => { for (const k in o) if (o[k] === 0 || o[k] === '') delete o[k]; return o; }; // zera i puste pola odbiorca uzupełnia sam
-const packActor = (a, t) => slim({ i: a.id, n: a.ai ? '' : a.name, r: a.role, p: [n3(a.x), n3(a.y), n3(a.z)], y: n3(a.role === 'g' ? a.face : a.yaw), q: n3(a.role === 'g' && a.ground ? 0 : a.pitch), l: n3(a.roll), m: a.mode, k: t - a.peckT < .35 ? 1 : 0, h: a.hp, v: a.lives, s: a.score, d: a.dead ? 1 : 0, o: a.dirt, w: a.w, f: a.dark ? 1 : 0, c: a.cr ? 1 : 0, j: a.hid ? [Math.round(a.hid.x), Math.round(a.hid.z)] : 0, u: a.got?.length ? a.got.join(' ') : 0, sp: n3(a.speed) });
+const n2 = v => Math.round(v * 100) / 100;
+// Ruch leci w każdym pakiecie, reszta (imię, zdrowie, broń…) tylko po zmianie i co pół sekundy na wypadek zgubionego pakietu.
+const packMove = (a, t) => slim({ i: a.id, p: [n2(a.x), n2(a.y), n2(a.z)], y: n3(a.role === 'g' ? a.face : a.yaw), q: n2(a.role === 'g' && a.ground ? 0 : a.pitch), l: n2(a.roll), m: a.mode, k: t - a.peckT < .35 ? 1 : 0, sp: Math.round(a.speed * 10) / 10 });
+const packShort = q => [q.i, ...q.p, q.y || 0, q.q || 0, q.l || 0, q.m || 0, q.k || 0, q.sp || 0], unShort = a => ({ i: a[0], p: [a[1], a[2], a[3]], y: a[4], q: a[5], l: a[6], m: a[7], k: a[8], sp: a[9] });
+const packRest = a => slim({ n: a.ai ? '' : a.name, r: a.role, h: a.hp, v: a.lives, s: a.score, d: a.dead ? 1 : 0, o: a.dirt, w: a.w, f: a.dark ? 1 : 0, c: a.cr ? 1 : 0, j: a.hid ? [Math.round(a.hid.x), Math.round(a.hid.z)] : 0, u: a.got?.length ? a.got.join(' ') : 0 });
+let sendN = 0, sendKey = '', sendHot = 0;
 function send() {
-  if (!net) return; while (ring.length && performance.now() - ring[0].at > 2500) ring.shift(); const t = now(), s = { t: n3(t), w: pref, n: nick, a: match.ph === 'menu' ? [] : [...locals.values()].map(a => packActor(a, t)), e: ring };
-  if (isHost()) s.m = { ph: match.ph, rd: match.rd, end: n3(match.end), win: match.win, as: match.as, rot: match.rot, ai: match.ai, bg: match.bg, bs: match.bs, wx: match.wx }; net.send(s);
+  if (!net || !net.online) return; const keep = net.whole ? 2500 : 900; while (ring.length && performance.now() - ring[0].at > keep) ring.shift();
+  const t = now(), mine = match.ph === 'menu' ? [] : [...locals.values()], rest = mine.map(packRest), head = { w: pref, n: nick }; if (isHost()) head.m = { ph: match.ph, rd: match.rd, end: n3(match.end), win: match.win, as: match.as, rot: match.rot, ai: match.ai, bg: match.bg, bs: match.bs, wx: match.wx };
+  const key = JSON.stringify([head, rest]); if (key !== sendKey) { sendKey = key; sendHot = 3; } const full = net.whole || sendHot > 0 || sendN % 10 === 0; sendN++; sendHot--;
+  const s = { t: n3(t), a: mine.map((a, i) => { const q = packMove(a, t); return full ? Object.assign(q, rest[i]) : packShort(q); }) }; if (ring.length) s.e = ring; if (full) Object.assign(s, head); else s.z = 1; net.send(s);
 }
 function onState(from, s) {
   if (!s || typeof s !== 'object' || remotes.size > 16) return; let r = remotes.get(from), T = num(s.t);
   if (!r) { r = { id: from, views: new Map(), buf: new Map(), seq: Math.max(0, ...(Array.isArray(s.e) ? s.e.map(e => num(e?.[0])) : [])) }; remotes.set(from, r); if (match.ph === 'play') feed(`${str(s.n, 14) || 'Ktoś'} dołącza`); }
   if (T < r.T && r.T - T < 2) return; r.T = T; // starszy pakiet niż już znany
-  r.pref = s.w === 's' ? 's' : 'g'; r.name = str(s.n, 14); r.host = !!s.m; r.seen = performance.now();
-  if (s.m && !isHost()) {
+  const full = !s.z; r.seen = performance.now(); if (full) { r.pref = s.w === 's' ? 's' : 'g'; r.name = str(s.n, 14); r.host = !!s.m; } // z: skrócony pakiet, tylko ruch
+  if (r.host && !isHost()) {
     const o = T - performance.now() / 1000; offset = !synced || Math.abs(o - offset) > 1 ? o : Math.max(offset - .0003, o); synced = true; const m = s.m;
-    match = { ph: ['lobby', 'play', 'over'].includes(m.ph) ? m.ph : 'lobby', rd: num(m.rd), end: num(m.end), win: m.win === 'g' ? 'g' : m.win === 's' ? 's' : '', as: m.as && typeof m.as === 'object' ? m.as : {}, rot: !!m.rot, ai: !!m.ai, bg: botN(m.bg), bs: botN(m.bs), wx: Object.hasOwn(WEATHER, m.wx) ? m.wx : 'dzien' };
+    if (m) match = { ph: ['lobby', 'play', 'over'].includes(m.ph) ? m.ph : 'lobby', rd: num(m.rd), end: num(m.end), win: m.win === 'g' ? 'g' : m.win === 's' ? 's' : '', as: m.as && typeof m.as === 'object' ? m.as : {}, rot: !!m.rot, ai: !!m.ai, bg: botN(m.bg), bs: botN(m.bs), wx: Object.hasOwn(WEATHER, m.wx) ? m.wx : 'dzien' };
   }
   const late = clamp(now() - T, 0, .6); r.late = r.late === undefined ? late : Math.max(late, r.late * .985 + late * .015); // ile spóźniają się pakiety tego gracza
   const have = new Set(); stale();
-  for (const a of (Array.isArray(s.a) ? s.a : []).slice(0, 2 * MAXBOT + 1)) {
-    if (!a || !Array.isArray(a.p)) continue; const id = a.i === from || String(a.i).startsWith('ai') ? str(a.i, 40) : from; have.add(id);
-    let v = r.views.get(id); if (!v) { v = makeActor(id, 'g'); v.remote = true; r.views.set(id, v); r.buf.set(id, []); }
-    Object.assign(v, { role: a.r === 's' ? 's' : 'g', name: str(a.n, 14) || botName(id), hp: num(a.h), lives: num(a.v), score: num(a.s), dirt: num(a.o), w: a.w === 1 || a.w === 2 ? a.w : 0, dark: !!a.f, dead: !!a.d, cr: !!a.c, eye: a.c ? 1.02 : EYE, hid: Array.isArray(a.j) ? { x: num(a.j[0]), z: num(a.j[1]) } : null, got: typeof a.u === 'string' ? a.u.slice(0, 700).split(' ').slice(0, 16) : [] });
+  for (const raw of (Array.isArray(s.a) ? s.a : []).slice(0, 2 * MAXBOT + 1)) {
+    const a = Array.isArray(raw) ? unShort(raw) : raw; if (!a || !Array.isArray(a.p)) continue; const id = a.i === from || String(a.i).startsWith('ai') ? str(a.i, 40) : from; have.add(id);
+    let v = r.views.get(id); if (!v && !full) continue; if (!v) { v = makeActor(id, 'g'); v.remote = true; r.views.set(id, v); r.buf.set(id, []); }
+    if (full) Object.assign(v, { role: a.r === 's' ? 's' : 'g', name: str(a.n, 14) || botName(id), hp: num(a.h), lives: num(a.v), score: num(a.s), dirt: num(a.o), w: a.w === 1 || a.w === 2 ? a.w : 0, dark: !!a.f, dead: !!a.d, cr: !!a.c, eye: a.c ? 1.02 : EYE, hid: Array.isArray(a.j) ? { x: num(a.j[0]), z: num(a.j[1]) } : null, got: typeof a.u === 'string' ? a.u.slice(0, 700).split(' ').slice(0, 16) : [] });
     const b = r.buf.get(id), q = { t: T, x: num(a.p[0]), y: num(a.p[1]), z: num(a.p[2]), yaw: num(a.y), pitch: num(a.q), roll: num(a.l), mode: num(a.m), k: a.k ? 1 : 0, sp: num(a.sp) }; if (!b.length || T > b[b.length - 1].t) b.push(q); if (b.length > 24) b.shift();
   }
   for (const id of r.views.keys()) if (!have.has(id)) { r.views.delete(id); r.buf.delete(id); dropBody(id); }
@@ -257,7 +277,7 @@ function interpolate(dt) {
     const b = r.buf.get(id); if (!b.length) continue; let i = b.length - 1; while (i > 0 && b[i].t > t) i--; const A = b[i], B = b[i + 1] || A, h = B.t - A.t, u = h > 0 ? clamp((t - A.t) / h, 0, 1) : 0, jump = Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z) > 14, w = jump ? 1 : u;
     v.x = lerp(A.x, B.x, w); v.y = lerp(A.y, B.y, w); v.z = lerp(A.z, B.z, w); if (h > 0 && !jump) { v.vx = (B.x - A.x) / h; v.vy = (B.y - A.y) / h; v.vz = (B.z - A.z) / h; }
     v.yaw = v.face = A.yaw + wrapAngle(B.yaw - A.yaw) * w; v.pitch = lerp(A.pitch, B.pitch, w); v.roll = lerp(A.roll, B.roll, w); v.mode = B.mode; v.speed = B.sp; v.ground = v.mode < 2; if (B.k && now() - v.peckT > .35) v.peckT = now();
-    if (B === A && b.length > 1 && !v.dead && !jump) { const o = b[b.length - 2], g = A.t - o.t, x = Math.min(.18, t - A.t); if (g > .01 && x > 0 && Math.hypot(A.x - o.x, A.z - o.z) < 3) { v.x += (A.x - o.x) / g * x; v.y = Math.max(v.y + (A.y - o.y) / g * x, city.H(v.x, v.z)); v.z += (A.z - o.z) / g * x; } } // brak świeżego pakietu: krótko prowadź dalej tym samym torem
+    if (B === A && b.length > 1 && !v.dead && !jump) { const o = b[b.length - 2], g = A.t - o.t, x = Math.min(.18, t - A.t); if (g > .01 && x > 0 && Math.hypot(A.x - o.x, A.z - o.z) < 3) { v.x += (A.x - o.x) / g * x; v.y = Math.max(v.y + (A.y - o.y) / g * x, city.H(v.x, v.z, v.y)); v.z += (A.z - o.z) / g * x; } } // brak świeżego pakietu: krótko prowadź dalej tym samym torem
   } }
 }
 
@@ -281,7 +301,7 @@ function startRound() {
 }
 let roundT = 0, overT = 0;
 function enterRound(hosting) {
-  round = match.rd; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
+  round = match.rd; stopTip = false; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
   me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
   if (hosting) fillAI(true); for (const a of locals.values()) if (a !== me) spawn(a); spawn(me); if (me.role === 'g') me.lives = birdLives();
   setPhase('play'); feed(`Pogoda: ${(WEATHER[match.wx] || WEATHER.dzien).name.toLowerCase()}`); hint(); toast(role === 'g' ? 'Jesteś gołębiem. Dopadnij strzelca!' : 'Jesteś strzelcem. Znajdź fałszywego gołębia!');
@@ -432,8 +452,12 @@ function crouch(a, t) {
   const an = Math.random() * 6.283, d = Math.sqrt(Math.random()) * HIDE.off; a.hid = { x: a.x + Math.cos(an) * d, z: a.z + Math.sin(an) * d, end: t + HIDE.dur }; a.hideAt = t + HIDE.gap; if (a === me) { toast('Ukryty! Gołębie widzą tylko obszar'); sfx.play('reveal'); }
 }
 const hideText = t => { const n = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); return me.hid ? `Ukryty: ${Math.max(0, n)} s` : `Ukrycie: ${n > 0 ? n + ' s' : vr.on ? 'gotowe, X' : touch.on ? 'gotowe' : 'gotowe, Ctrl'}`; };
+// Pod wiatą przystanku strzelec też znika gołębiom: na mapce mają koło zamiast znacznika. Liczy to każdy u siebie z położenia, bez wysyłania.
+const roofed = a => a.role === 's' && !a.dead ? city.under(a.x, a.y + 1, a.z) : null, hideout = a => a.hid || roofed(a)?.area || null;
+let stopTip = false, wasIn = null;
+function shelter() { const s = me && !me.dead && playing() ? city.under(me.x, me.y + .5, me.z) : null; if (s && s !== wasIn && !stopTip) { stopTip = true; toast(me.role === 's' ? 'Pod wiatą: gołębie nie widzą znacznika, a dach chroni przed kupą' : 'Pod wiatą: strzelec nie zobaczy Cię z góry ani zza ścian'); } wasIn = s; }
 // Co o strzelcach wie bot-gołąb: ukrytego z daleka szuka w środku koła.
-const seenBy = a => byRole('s').map(h => h.hid && Math.hypot(h.x - a.x, h.z - a.z) > 15 ? { ...h, x: h.hid.x, z: h.hid.z, y: city.H(h.hid.x, h.hid.z) } : h);
+const seenBy = a => byRole('s').map(h => { const q = hideout(h); return q && Math.hypot(h.x - a.x, h.z - a.z) > 15 ? { ...h, x: q.x, z: q.z, y: city.H(q.x, q.z) } : h; });
 function control(a, c, dt, t) {
   a.reload = Math.max(0, a.reload - dt);
   if (a.dead) { a.speed = 0; a.cr = false; a.hid = null; if (a.role === 'g' && a.lives > 0 && t > a.back) spawn(a); return; }
@@ -465,7 +489,7 @@ function control(a, c, dt, t) {
   if (c.coo && t - (a.cooT || 0) > 1.6) { a.cooT = t; emit('C', a.id, a.x, a.y, a.z); }
   if (c.peck && t - a.peckT > RULES.peckGap) {
     a.peckT = t; if (match.ph !== 'play') return;
-    for (const h of byRole('s')) { if (h.dead) continue; const py = clamp(a.y + .3, h.y + .3, h.y + 1.75); if (Math.hypot(a.x - h.x, a.y + .3 - py, a.z - h.z) < RULES.peckRange) { emit('P', a.id, h.id); if (vr.on && a === me) pulse(.6, 60); const d = Math.hypot(a.x - h.x, a.z - h.z) || 1; if (!a.ground) { a.vx = (a.x - h.x) / d * 6; a.vz = (a.z - h.z) / d * 6; a.vy = 4; } break; } }
+    for (const h of byRole('s')) { if (h.dead) continue; const py = clamp(a.y + .3, h.y + .3, h.y + 1.75); const gap = Math.hypot(a.x - h.x, a.y + .3 - py, a.z - h.z) || .01; if (gap < RULES.peckRange && city.thin({ x: a.x, y: a.y + .3, z: a.z }, { x: (h.x - a.x) / gap, y: (py - a.y - .3) / gap, z: (h.z - a.z) / gap }, gap) >= gap) { emit('P', a.id, h.id); if (vr.on && a === me) pulse(.6, 60); const d = Math.hypot(a.x - h.x, a.z - h.z) || 1; if (!a.ground) { a.vx = (a.x - h.x) / d * 6; a.vz = (a.z - h.z) / d * 6; a.vy = 4; } break; } }
   }
 }
 let kick = 0, myW = 0;
@@ -517,7 +541,7 @@ function viewDesktop(dt, t) {
     const d = dirOf(look.yaw, look.pitch), head = { x: me.x, y: me.y + .75, z: me.z }, b = { x: -d.x, y: -d.y + .12, z: -d.z }, L = Math.max(.7, city.ray(head, b, camD + clamp(me.speed - 11, 0, 9) * .08, .25) - .25), at = V(head.x, head.y, head.z);
     // kamera jedzie z prędkością gołębia i tylko dogania różnicę, więc nie szarpie przy nierównych klatkach
     if (follow.distanceTo(at) > 6) { follow.copy(at); reach = L; rise = 0; } else { if (!me.ground) { follow.x += me.vx * dt; follow.y += me.vy * dt; follow.z += me.vz * dt; } follow.lerp(at, 1 - Math.exp(-12 * dt)); }
-    reach = L < reach ? damp(reach, L, 30, dt) : damp(reach, L, 5, dt); camP.set(follow.x + b.x * reach, follow.y + b.y * reach, follow.z + b.z * reach); const low = Math.max(0, city.H(camP.x, camP.z) + .25 - camP.y); rise = low > rise ? low : damp(rise, low, 8, dt); camP.y += rise;
+    reach = L < reach ? damp(reach, L, 30, dt) : damp(reach, L, 5, dt); camP.set(follow.x + b.x * reach, follow.y + b.y * reach, follow.z + b.z * reach); const low = Math.max(0, city.H(camP.x, camP.z, camP.y) + .25 - camP.y); rise = low > rise ? low : damp(rise, low, 8, dt); camP.y += rise;
     squatK = damp(squatK, me.squat ? 1 : 0, 11, dt); if (squatK > .01) { const q = perchShot(me); camP.lerp(V(q.x, q.y + .45, q.z), squatK); } camera.position.copy(camP); camera.rotation.set(look.pitch - .04, look.yaw, 0, 'YXZ'); fov = 72 + clamp(me.speed - 11, 0, 13) * 1.4;
   }
   if (Math.abs(camera.fov - fov) > .05) { camera.fov = damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
@@ -533,16 +557,25 @@ function drawBirds(dt, t) {
     if (a.role === 's') { b.human.group.visible = !self; if (!self) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
     if (!a.dead) blobs.add(a.x, a.y, a.z, a.role === 's' ? .75 : .42, eye);
     const D = eye.distanceTo(V(a.x, a.y, a.z)), mate = a.role === 's' ? !asBird : asBird; b.label.visible = !self && !a.dead && mate; if (b.label.visible) { const s = Math.max(.8, D * .045); b.label.position.set(a.x, a.y + (a.role === 's' ? 2.1 : 1) + s * .3, a.z); b.label.scale.set(s * 2.4, s * .6, 1); }
-    if (a.role === 's' && !a.dead && !a.hid && D < fd) { fd = D; foe = a; }
+    if (a.role === 's' && !a.dead && !hideout(a) && D < fd) { fd = D; foe = a; }
   }
-  beacon.visible = !!(asBird && foe && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = asBird && playing() && all.some(a => a.role === 's' && !a.dead && a.hid);
-  corpses.forEach((c, i) => { const u = t - c.t; if (u > 9 || u < 0) return birds.hide(SLOT_C + i); const h = city.H(c.x, c.z); c.vy -= 11 * dt; c.y = Math.max(h, c.y + c.vy * dt); const down = c.y <= h; if (!down) c.spin += dt * 9; birds.set(SLOT_C + i, { x: c.x, y: c.y - (down ? .12 : 0), z: c.z, yaw: c.spin, pitch: down ? 0 : c.spin, roll: down ? 2.9 : c.spin * .7, mode: down ? 0 : 3, peck: 0 }, t, dt); });
-  drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); torchSpot(dt); drawEyes(t);
-  birds.flush(); blobs.end();
+  beacon.visible = !!(asBird && foe && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = asBird && playing() && all.some(a => a.role === 's' && !a.dead && hideout(a));
+  corpses.forEach((c, i) => { const u = t - c.t; if (u > 9 || u < 0) return birds.hide(SLOT_C + i); const h = city.H(c.x, c.z, c.y); c.vy -= 11 * dt; c.y = Math.max(h, c.y + c.vy * dt); const down = c.y <= h; if (!down) c.spin += dt * 9; birds.set(SLOT_C + i, { x: c.x, y: c.y - (down ? .12 : 0), z: c.z, yaw: c.spin, pitch: down ? 0 : c.spin, roll: down ? 2.9 : c.spin * .7, mode: down ? 0 : 3, peck: 0 }, t, dt); });
+  drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); shelter(); torchSpot(dt); drawEyes(t);
+  blobs.end();
+}
+/** Pomija wszystko, czego z tej kamery nie widać: zasłonięte kwartały, drzewa i ptaki poza kadrem oraz to, co całkiem ginie we mgle. */
+const eyeA = V(0, 0, 0), eyeB = V(0, 0, 0);
+function cull(cam) {
+  const fog = weather.now.sky ? Infinity : scene.fog.far + 2, far = vr.on ? fog * 2 : fog * Math.hypot(1, Math.tan(cam.fov * Math.PI / 360) * Math.hypot(1, cam.aspect)), lod = quality.lod; cam.updateWorldMatrix(true, false); cam.getWorldPosition(eyeA); let e2 = null;
+  if (vr.on) { e2 = eyeB.set(1, 0, 0).transformDirection(cam.matrixWorld).multiplyScalar(.035); eyeA.sub(e2); e2.multiplyScalar(2).add(eyeA); }
+  if (renderer.shadowMap.needsUpdate && sun.castShadow) city.seeAll(); else city.see(eyeA, far, lod, e2); birds.flush(cam, { wide: vr.on, far: fog, lod });
 }
 let foeNow = null, foeD = 0;
 /* ================= HUD ================= */
-const mapImg = (() => { const c = document.createElement('canvas'), S = 2; c.width = c.height = LIMIT * 2 * S; const g = c.getContext('2d'); g.fillStyle = '#6a6e70'; g.fillRect(0, 0, c.width, c.height); g.scale(S, S); g.translate(LIMIT, LIMIT); for (let i = -HALF_N; i <= HALF_N; i++) for (let j = -HALF_N; j <= HALF_N; j++) { const k = city.kind[i + ',' + j]; g.fillStyle = k === 'park' ? '#9bbd62' : k === 'rynek' ? '#dccba6' : k === 'estate' || k === 'church' ? '#a9b97c' : '#c9c1b2'; g.fillRect(i * PITCH - BLOCK / 2, j * PITCH - BLOCK / 2, BLOCK, BLOCK); } for (const [x, z, w, d, h] of city.mapRects) { g.fillStyle = h > 30 ? '#6b4a42' : '#a86f55'; g.fillRect(x, z, w, d); } return c; })();
+const mapImg = (() => { const c = document.createElement('canvas'), S = 2; c.width = c.height = LIMIT * 2 * S; const g = c.getContext('2d'); g.fillStyle = '#6a6e70'; g.fillRect(0, 0, c.width, c.height); g.scale(S, S); g.translate(LIMIT, LIMIT); for (let i = -HALF_N; i <= HALF_N; i++) for (let j = -HALF_N; j <= HALF_N; j++) { const k = city.kind[i + ',' + j]; g.fillStyle = k === 'park' ? '#9bbd62' : k === 'rynek' ? '#dccba6' : k === 'estate' || k === 'church' ? '#a9b97c' : '#c9c1b2'; g.fillRect(i * PITCH - BLOCK / 2, j * PITCH - BLOCK / 2, BLOCK, BLOCK); } for (const [x, z, w, d, h] of city.mapRects) { g.fillStyle = h > 30 ? '#6b4a42' : '#a86f55'; g.fillRect(x, z, w, d); }
+  for (const { x, z } of city.stops) { g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x - 9, z - 9, 18, 18, 4); g.fill(); g.fillStyle = '#1f5fa8'; g.beginPath(); g.roundRect(x - 7.6, z - 7.6, 15.2, 15.2, 3); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x - 5, z - 4.6, 10, 8, 1.6); g.fill(); g.fillRect(x - 4, z + 3, 2.4, 2); g.fillRect(x + 1.6, z + 3, 2.4, 2); g.fillStyle = '#1f5fa8'; g.fillRect(x - 3.8, z - 3, 7.6, 3.2); } // przystanki
+  return c; })();
 const mg = $('map').getContext('2d'); let hudT = 0;
 const clock = s => { s = Math.max(0, Math.ceil(s)); return `${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`; };
 const roman = a => a.role === 'g' ? `życia ${Math.max(0, a.lives)}` : `zdrowie ${Math.max(0, a.hp)}`;
@@ -551,11 +584,11 @@ function hud(dt, t) {
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on'); hurt = Math.max(0, hurt - dt * 1.6); $('hurt').style.opacity = hurt; if ((hudT -= dt) > 0) return; hudT = .1; if (!playing() || !me) return;
   const left = match.ph === 'play' ? clock(match.end - t) : 'Koniec'; $('time').textContent = left; const g = me.role === 'g';
   $('bar').style.width = (g ? me.stam * 100 : me.hp) + '%'; $('barName').textContent = g ? 'Siły na sprint' : `Zdrowie ${Math.max(0, me.hp)}`; $('lives').textContent = g ? 'Życia: ' + Math.max(0, me.lives) : `${WEAPONS[me.w].name}${me.w === 2 && gunLvl(me) ? ` ×${gunOf(2, gunLvl(me)).pellets}` : ''}: ${me.reload > 0 ? 'ładowanie' : 'gotowa'}`; $('score').textContent = g ? `${t - me.dropT < RULES.dropGap ? 'Kupa: zbiera się' : 'Kupa: gotowa'} · Punkty: ${me.score}` : `Trafieni gracze: ${me.score}`;
-  $('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : me.cr ? 'Wstań' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); } } $('dist').textContent = g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? 'Strzelec ukryty, szukaj w kole na mapie' : !g && me.hid ? `${hideText(t)}, wstanie Cię odkryje` : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
+  $('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : me.cr ? 'Wstań' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); } } $('dist').textContent = g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? 'Strzelec ukryty, szukaj w kole na mapie' : !g && me.hid ? `${hideText(t)}, wstanie Cię odkryje` : !g && roofed(me) ? 'Pod wiatą: gołębie widzą tylko koło na mapie' : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
   if (match.ph === 'over') { const [a, b] = overText(); $('overTitle').textContent = a; $('overText').textContent = b; $('overNext').textContent = `Następna runda za ${Math.max(0, Math.ceil(match.end - t))} s`; } $('over').hidden = match.ph !== 'over'; if (!$('board').hidden || match.ph === 'over') table($('board')), table($('overTable'));
   mg.save(); mg.clearRect(0, 0, 170, 170); mg.beginPath(); mg.arc(85, 85, 83, 0, 7); mg.clip(); mg.fillStyle = '#8d9a63'; mg.fillRect(0, 0, 170, 170); const Z = .62; mg.translate(85, 85); mg.drawImage(mapImg, (-LIMIT - me.x) * Z, (-LIMIT - me.z) * Z, LIMIT * 2 * Z, LIMIT * 2 * Z);
-  if (g) for (const a of byRole('s')) if (a.hid && !a.dead) { let x = (a.hid.x - me.x) * Z, y = (a.hid.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 72) { x *= 72 / l; y *= 72 / l; } mg.fillStyle = 'rgba(230,58,30,.38)'; mg.strokeStyle = '#e63a1e'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, HIDE.r * Z, 0, 7); mg.fill(); mg.stroke(); }
-  for (const a of views()) { if (a === me || a.dead || g && a.hid || (!g && a.role === 'g' && !seeing() && !litNow(a))) continue; let x = (a.x - me.x) * Z, y = (a.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 76) { x *= 76 / l; y *= 76 / l; } mg.fillStyle = a.role === 's' ? '#e63a1e' : '#1f6fb0'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, 5, 0, 7); mg.fill(); mg.stroke(); }
+  if (g) for (const a of byRole('s')) { const q = a.dead ? null : hideout(a); if (!q) continue; let x = (q.x - me.x) * Z, y = (q.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 72) { x *= 72 / l; y *= 72 / l; } mg.fillStyle = 'rgba(230,58,30,.38)'; mg.strokeStyle = '#e63a1e'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, HIDE.r * Z, 0, 7); mg.fill(); mg.stroke(); }
+  for (const a of views()) { if (a === me || a.dead || g && a.role === 's' && hideout(a) || (!g && a.role === 'g' && !seeing() && !litNow(a))) continue; let x = (a.x - me.x) * Z, y = (a.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 76) { x *= 76 / l; y *= 76 / l; } mg.fillStyle = a.role === 's' ? '#e63a1e' : '#1f6fb0'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, 5, 0, 7); mg.fill(); mg.stroke(); }
   if (!g && !me.dead) for (const a of lootNow) { let x = (a.x - me.x) * Z, y = (a.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 74) { x *= 74 / l; y *= 74 / l; } mg.fillStyle = '#ffd23c'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.fillRect(x - 5, y - 5, 10, 10); mg.strokeRect(x - 5, y - 5, 10, 10); }
   mg.rotate(-(vr.on ? mine.yaw : look.yaw)); mg.fillStyle = '#fff'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.beginPath(); mg.moveTo(0, -9); mg.lineTo(6, 7); mg.lineTo(0, 3); mg.lineTo(-6, 7); mg.closePath(); mg.fill(); mg.stroke(); mg.restore();
   if (vr.on) vrPanel(left);
@@ -611,7 +644,7 @@ function lobby(dt) {
 }
 
 /* ================= pętla ================= */
-let last = performance.now(), slow = 0, frames = 0;
+let last = performance.now();
 function step(dt) {
   const t = now(); stale(); if (weather.set(match.wx)) sfx.rain(weather.now.rain);
   if (net) {
@@ -635,26 +668,29 @@ function frame(T) {
   try { draw(T); } finally { frameT = 0; }
 }
 function draw(T) {
-  const n = frameT = T ?? performance.now(), dt = clamp((n - last) / 1000, .001, .05); last = n; const t = step(dt);
+  const n = frameT = T ?? performance.now(), raw = n - last, dt = clamp(raw / 1000, .001, .05); last = n; const t = step(dt);
   if (vr.on) { placeRig(dt); vrProps(); if (me?.role === 's' && vrGun.visible) { const { o, d } = aimOf(), D = city.ray(o, d, 120); me.yaw = yawOf(d.x, d.z); me.pitch = Math.asin(clamp(d.y, -1, 1)); dot.visible = true; dot.position.copy(o).addScaledVector(d, D - .05); dot.scale.setScalar(.004 + D * .0022); } else dot.visible = false; panel.visible = playing() && !!me; } else viewDesktop(dt, t);
   drawBirds(dt, t); if (playing()) replay.record(t, views()); feathers.step(dt, t); hud(dt, t); const e = camera.getWorldPosition(V(0, 0, 0)); sfx.listener(e, vr.on ? mine.yaw : look.yaw); sfx.wings(wingNoise(e));
   if (me && me.role === 'g' && !me.dead && me.mode === 2 && playing() && t - (me.flapS || 0) > .25) { me.flapS = t; sfx.play('flap', me); } if (t - cooT > 2.5) { cooT = t; const b = botPos.find((b, i) => b.live && Math.hypot(b.x - e.x, b.z - e.z) < 30 && Math.random() < .2); if (b) sfx.play('coo', b); const f = botPos.find(q => q.live && q.y > city.H(q.x, q.z) + 4 && Math.hypot(q.x - e.x, q.z - e.z) < 60 && Math.random() < .3); if (f) launch(f, 0, 0, 0, null); } dropMark(); drawRush(dt); smearMat.opacity = Math.min(1, smear * 1.4); smearM.visible = smear > 0 && me?.role === 's' && playing(); smear = Math.max(0, smear - dt / 7);
   if (match.ph === 'over') { if (!overAt) overAt = t; else if (!replayed && t - overAt > 2) { replayed = true; if (!vr.on && replay.start()) { const [g, s] = replay.names(); $('repG').textContent = g || 'Gołąb'; $('repS').textContent = s || 'Strzelec'; } } } else { overAt = 0; replayed = false; }
   if (replay.on && (vr.on || !playing())) replay.stop();
-  if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); renderer.render(scene, camera); }
+  if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); cull(camera); renderer.render(scene, camera); }
   $('app').toggleAttribute('data-replay', !!replay.on);
-  if (!vr.on && !replay.on && !document.hidden) { slow += dt; if (++frames === 90) { const next = TIERS.find(r => r < ratio - .01); if (slow / 90 > .0205 && next) { ratio = next; renderer.setPixelRatio(ratio); resize(); } slow = frames = 0; } } // poniżej ok. 49 klatek/s: mniejsza rozdzielczość
+  if (!vr.on && !replay.on && !document.hidden) quality.tick(raw); else quality.pause();
 }
 let overAt = 0, replayed = false; $('repSkip').onclick = () => replay.stop();
 function hideMarks() { viewGun.visible = rushM.visible = glareM.visible = smearM.visible = beacon.visible = mark.visible = arc.visible = false; for (const m of [...eyes, ...halos, ...LOOT]) m.visible = false; for (const b of bodies.values()) { b.label.visible = false; if (b.human) b.human.group.visible = false; } for (const q of [...pellets, ...drops]) if (q.m.visible) { q.m.visible = false; } }
-const TIERS = [1.35, 1, .8, .65];
-// Rozgrzewka: jedna klatka ze wszystkim naraz, żeby shadery i siatki nie ładowały się dopiero przy pierwszym ataku.
-const warmLabel = label('.', '#fff');
-function warm() {
-  const man = new Human(0); man.group.position.set(0, 0, 0); scene.add(man.group); const was = []; scene.traverse(o => { was.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
-  renderer.shadowMap.needsUpdate = true; try { renderer.render(scene, camera); weather.spot.visible = false; scene.background = weather.skies.night; renderer.render(scene, camera); } finally { scene.background = weather.skies.day; for (const [o, v, f] of was) { o.visible = v; o.frustumCulled = f; } scene.remove(man.group); warmLabel.visible = false; renderer.shadowMap.needsUpdate = true; }
+// Rozgrzewka: menu działa od razu, a shadery wszystkich pogód kompilują się w tle, żeby nic nie ładowało się dopiero przy pierwszym ataku.
+const warmLabel = label('.', '#fff'), pause = ms => new Promise(r => setTimeout(r, ms));
+async function warm() {
+  const man = new Human(0); man.group.visible = false; scene.add(man.group); warmLabel.visible = false;
+  const compile = async (shade, spot) => { const a = sun.castShadow, b = weather.spot.visible; sun.castShadow = shade; weather.spot.visible = spot; let done; try { done = renderer.compileAsync(scene, camera); } catch { } sun.castShadow = a; weather.spot.visible = b; await Promise.race([done?.catch?.(() => { }), pause(4000)]); };
+  await compile(true, false); renderer.setAnimationLoop(frame); await pause(60);
+  for (const [shade, spot] of [[true, true], [false, false]]) { await compile(shade, spot); await pause(30); }
+  while (playing()) await pause(500); // siatki i obrazki, których nie widać z menu, trafiają do karty w jednej klatce, najlepiej jeszcze w menu
+  const was = []; scene.traverse(o => { was.push([o, o.visible, o.frustumCulled]); if (!o.isLight) o.visible = true; o.frustumCulled = false; }); try { renderer.render(scene, camera); renderer.initTexture(weather.skies.night); } finally { for (const [o, v, f] of was) { o.visible = v; o.frustumCulled = f; } scene.remove(man.group); } renderer.render(scene, camera);
 }
-let cooT = 0; setPhase('menu'); birds.flush(); warm(); renderer.setAnimationLoop(frame);
+let cooT = 0; setPhase('menu'); const ready = warm();
 document.addEventListener('visibilitychange', () => { last = performance.now(); });
 // uchwyt do testów
-window.__gra = { weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };
+window.__gra = { ready, quality, hideout, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

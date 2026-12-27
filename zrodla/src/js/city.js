@@ -1,11 +1,12 @@
 // Miasto: siatka 9×9 kwartałów z ziarna. Geometria i kolizje powstają z tych samych brył.
 import * as THREE from 'three';
-import { rng, clamp } from './util.js';
+import { rng, hash, clamp } from './util.js';
 
 export const PITCH = 58, BLOCK = 42, HALF_N = 4;
 export const LIMIT = (HALF_N + 0.5) * PITCH + 6; // granica mapy
 const CELL = 8, SPAN = 320, GRID = SPAN * 2 / CELL;
-const CURB = 0.15;
+const CURB = 0.15, ROOF = 2.6, ROOF_T = 0.14; // wiata przystanku: spód i grubość dachu
+const SIDE = 2 * HALF_N + 1, blockOf = (x, z) => clamp(Math.round(x / PITCH) + HALF_N, 0, SIDE - 1) * SIDE + clamp(Math.round(z / PITCH) + HALF_N, 0, SIDE - 1);
 
 /* ---------- tekstury rysowane w canvasie ---------- */
 function tex(w, h, draw, repeat = true) {
@@ -104,31 +105,39 @@ class Geo {
 }
 const COLS = {}; const col = h => COLS[h] ||= new THREE.Color(h);
 
+// Horyzont zasłon: 1440 kierunków dookoła oka, w każdym najwyższa zakryta linia (nachylenie).
+const BINS = 1440, TAU = Math.PI * 2, CX = new Float64Array(BINS), CZ = new Float64Array(BINS), SP = { a: 0, b: 0 }; for (let i = 0; i < BINS; i++) { CX[i] = Math.cos(i / BINS * TAU); CZ[i] = Math.sin(i / BINS * TAU); }
+const mod = i => ((i % BINS) + BINS) % BINS;
+/** Przedział kątów (w przedziałkach) prostokąta widzianego z punktu; wynik w SP. */
+function span(x0, x1, z0, z1, x, z) { const m = Math.atan2((z0 + z1) / 2 - z, (x0 + x1) / 2 - x), k = BINS / TAU; let lo = 0, hi = 0; for (let i = 0; i < 4; i++) { let a = Math.atan2((i & 1 ? z1 : z0) - z, (i & 2 ? x1 : x0) - x) - m; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; if (a < lo) lo = a; if (a > hi) hi = a; } SP.a = (m + lo) * k; SP.b = (m + hi) * k; }
+/** Odległość do wejścia (near) lub wyjścia z prostokąta w kierunku j albo null. */
+function cross(w, x, z, j, near) { const dx = CX[j], dz = CZ[j]; let a = 0, b = 1e9; if (Math.abs(dx) > 1e-9) { const p = (w[0] - x) / dx, q = (w[1] - x) / dx; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (x < w[0] || x > w[1]) return null; if (Math.abs(dz) > 1e-9) { const p = (w[2] - z) / dz, q = (w[3] - z) / dz; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (z < w[2] || z > w[3]) return null; return a > b ? null : near ? a : b; }
+
 export class City {
   constructor(seed = 7) {
     this.r = rng(seed); this.cells = Array.from({ length: GRID * GRID }, () => null);
-    this.prims = []; this.geos = {}; this.trees = []; this.perches = []; this.mapRects = [];
+    this.prims = []; this.geos = {}; this.trees = []; this.perches = []; this.mapRects = []; this.stops = []; this.solids = []; // solids: cienkie bryły przystanków, dla promieni
     this.group = new THREE.Group(); this.kind = {};
-    this.layout(); this.finish();
+    this.layout(); this.busStops(); this.finish(); this.sightInit();
   }
 
   /* ----- kolizje: świat jest polem wysokości ----- */
   prim(x0, x1, z0, z1, h, roof = 'flat', rh = 0) {
-    const p = { x0, x1, z0, z1, h, roof, rh, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2 };
+    const p = { x0, x1, z0, z1, h, roof, rh, over: -1e9, cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2 };
     this.prims.push(p);
     const i0 = Math.floor((x0 + SPAN) / CELL), i1 = Math.floor((x1 + SPAN) / CELL), j0 = Math.floor((z0 + SPAN) / CELL), j1 = Math.floor((z1 + SPAN) / CELL);
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (i >= 0 && j >= 0 && i < GRID && j < GRID) (this.cells[i * GRID + j] ||= []).push(p);
     return p;
   }
-  /** Wysokość najwyższej powierzchni w punkcie. */
-  H(x, z) {
+  /** Wysokość najwyższej powierzchni w punkcie. Z podanym y dach wiaty liczy się tylko temu, kto jest nad nim; bez y zawsze. */
+  H(x, z, y = Infinity) {
     const bx = x - Math.round(x / PITCH) * PITCH, bz = z - Math.round(z / PITCH) * PITCH;
     let h = Math.abs(bx) < BLOCK / 2 && Math.abs(bz) < BLOCK / 2 && Math.abs(x) < LIMIT - 6 && Math.abs(z) < LIMIT - 6 ? CURB : 0;
     const i = Math.floor((x + SPAN) / CELL), j = Math.floor((z + SPAN) / CELL);
     if (i < 0 || j < 0 || i >= GRID || j >= GRID) return h;
-    const list = this.cells[i * GRID + j]; if (!list) return h;
+    const list = this.cells[i * GRID + j]; if (!list) return h; const from = y;
     for (const p of list) {
-      if (x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1) continue;
+      if (x < p.x0 || x > p.x1 || z < p.z0 || z > p.z1 || from < p.over) continue;
       let y = p.h;
       if (p.roof === 'x') y += p.rh * (1 - Math.abs(z - p.cz) / p.hd);
       else if (p.roof === 'z') y += p.rh * (1 - Math.abs(x - p.cx) / p.hw);
@@ -140,16 +149,30 @@ export class City {
   maxH(x, z, r) { return Math.max(this.H(x, z), this.H(x + r, z), this.H(x - r, z), this.H(x, z + r), this.H(x, z - r)); }
   /** Odległość do pierwszej przeszkody na półprostej albo max. */
   ray(o, d, max, step = 0.5) {
-    for (let t = 0; t < max; t += step) if (o.y + d.y * t < this.H(o.x + d.x * t, o.z + d.z * t)) {
+    max = this.thin(o, d, max);
+    for (let t = 0; t < max; t += step) if (o.y + d.y * t < this.H(o.x + d.x * t, o.z + d.z * t, -1)) {
       let a = Math.max(0, t - step), b = t;
-      for (let k = 0; k < 7; k++) { const m = (a + b) / 2; if (o.y + d.y * m < this.H(o.x + d.x * m, o.z + d.z * m)) b = m; else a = m; }
+      for (let k = 0; k < 7; k++) { const m = (a + b) / 2; if (o.y + d.y * m < this.H(o.x + d.x * m, o.z + d.z * m, -1)) b = m; else a = m; }
       return a;
     }
     return max;
   }
+  /** To samo, ale tylko dla cienkich ścian i dachów przystanków (dokładnie, bez kroków). */
+  thin(o, d, max) {
+    for (const s of this.solids) {
+      let a = 0, b = max;
+      for (let k = 0; k < 3 && a <= b; k++) { const p = k === 0 ? o.x : k === 1 ? o.y : o.z, v = k === 0 ? d.x : k === 1 ? d.y : d.z, lo = s[k * 2], hi = s[k * 2 + 1]; if (Math.abs(v) < 1e-9) { if (p < lo || p > hi) b = -1; continue; } let t0 = (lo - p) / v, t1 = (hi - p) / v; if (t0 > t1) { const q = t0; t0 = t1; t1 = q; } if (t0 > a) a = t0; if (t1 < b) b = t1; }
+      if (a <= b) max = a;
+    }
+    return max;
+  }
+  /** Przystanek, pod którego dachem jest punkt, albo null. */
+  under(x, y, z) { for (const s of this.stops) if (x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1 && y < ROOF) return s; return null; }
+  /** Najwyżej tak wysoko może być coś o wysokości h, zanim uderzy w dach wiaty. */
+  ceil(x, y, z, h) { return y < ROOF - .15 && this.under(x, y, z) ? ROOF - h : Infinity; }
 
   /* ----- pomocnicze bryły ----- */
-  geo(mat, x, z) { const k = mat + '|' + Math.floor((x + 300) / 175) + ',' + Math.floor((z + 300) / 175); return this.geos[k] ||= new Geo(); }
+  geo(mat, x, z) { const k = blockOf(x, z); return ((this.geos[mat] ||= [])[k] ||= new Geo()); } // osobno dla każdego kwartału, żeby dało się go pominąć
   face(mat, f, x0, x1, y0, y1, z0, z1, c, nu = 1, nv = 1, low = 1, uv0) {
     const v = f === 's' ? [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] : f === 'n' ? [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]]
       : f === 'e' ? [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] : f === 'w' ? [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]]
@@ -301,7 +324,7 @@ export class City {
   }
   streets() {
     const r = this.r, B = BLOCK / 2, W = LIMIT;
-    this.face('plain', 't', -W, W, 0, 0, -W, W, col('#5f6266')); const white = col('#e8e4d6');
+    this.ground = [W, '#5f6266']; const white = col('#e8e4d6');
     const mark = (x0, x1, z0, z1) => this.face('plain', 't', x0, x1, 0, .02, z0, z1, white);
     for (let i = -HALF_N; i <= HALF_N + 1; i++) for (let j = -HALF_N; j <= HALF_N; j++) {
       const s = (i - .5) * PITCH, m = j * PITCH;
@@ -311,25 +334,98 @@ export class City {
     }
   }
 
+  /* ----- przystanki: wiaty przy krawężniku, z trzech stron zasłonięte, otwarte na ulicę ----- */
+  busStops() {
+    const r = rng(41), B = BLOCK / 2, L = 2.7, free = [];
+    for (let i = -HALF_N; i <= HALF_N; i++) for (let j = -HALF_N; j <= HALF_N; j++) for (const side of 'nsew') for (const o of [-3.5, 0, 3.5]) {
+      const h = side === 'n' || side === 's', s = side === 's' || side === 'e' ? 1 : -1, cx = i * PITCH, cz = j * PITCH, at = (l, d) => h ? [cx + l, cz + s * d] : [cx + s * d, cz + l];
+      if (Math.abs(h ? cz + s * 29 : cx + s * 29) > LIMIT - 20) continue; let ok = true;
+      for (let l = o - L - .6; l <= o + L + .6 && ok; l += .3) for (let d = B - 2.75; d <= B && ok; d += .25) { const [x, z] = at(l, d); if (this.H(x, z) > CURB + .01) ok = false; }
+      for (let l = o - L; l <= o + L && ok; l += .4) for (let d = B; d <= B + 2.6; d += .3) { const [x, z] = at(l, d); if (this.H(x, z) > CURB + .3) ok = false; } // nie za zaparkowanym autem
+      if (ok && !this.perches.some(p => { const [x, z] = at(o, B - 1.6); return !p.roof && Math.hypot(p.x - x, p.z - z) < L + p.r + .4; })) free.push({ h, s, o, at, k: r(), p: at(o, B - 1.4) });
+    }
+    free.sort((a, b) => a.k - b.k);
+    for (const gap of [95, 70]) for (const f of free) { if (this.stops.length >= 18) break; if (this.stops.every(q => Math.hypot(q.x - f.p[0], q.z - f.p[1]) > gap)) this.busStop(f, L, B); }
+  }
+  busStop({ s, o, at }, L, B) {
+    const span = (l0, l1, d0, d1) => { const [a, b] = at(o + l0, d0), [c, d] = at(o + l1, d1); return [Math.min(a, c), Math.max(a, c), Math.min(b, d), Math.max(b, d)]; };
+    const put = (l0, l1, d0, d1, y0, y1, hex, low = .9) => { const [x0, x1, z0, z1] = span(l0, l1, d0, d1); this.box(x0, x1, y0, y1, z0, z1, hex, false, low); };
+    const wall = (l0, l1, d0, d1) => { const [x0, x1, z0, z1] = span(l0, l1, d0, d1); this.prim(x0, x1, z0, z1, ROOF + ROOF_T); this.solids.push([x0, x1, CURB, ROOF, z0, z1]); };
+    const D0 = B - 2.6, D1 = B - .15, dark = '#2f3b40';
+    wall(-L, L, D0, D0 + .2); wall(-L, -L + .2, D0, D1 - .45); wall(L - .2, L, D0, D1 - .45);
+    put(-L, L, D0 + .02, D0 + .14, CURB, ROOF, '#8fa7ad'); put(-L, L, D0, D0 + .18, CURB, .5, dark); put(-L, L, D0 + .14, D0 + .17, 1.75, 1.95, '#1f5fa8'); // tył
+    for (const k of [-1, 0, 1]) put(k * (L - .06) - .06, k * (L - .06) + .06, D0, D0 + .19, CURB, ROOF, dark);
+    for (const [k, a, b] of [[-1, '#d8553d', '#f3e3c0'], [1, '#e0a52b', '#24466e']]) { const e = k * (L - .1); put(e - .09, e + .09, D0 + .1, D1 - .45, CURB, ROOF, dark); put(e - .11, e + .11, D0 + .4, D1 - .65, .55, 2.35, a); put(e - .12, e + .12, D0 + .6, D1 - .85, .9, 1.5, b); } // boki z plakatem
+    put(-L + .5, L - .5, D0 + .25, D0 + .62, .5, .58, '#9a6a3e'); for (const k of [-1.7, 0, 1.7]) put(k - .05, k + .05, D0 + .3, D0 + .55, CURB, .5, dark, 1); { const [x0, x1, z0, z1] = span(-L + .5, L - .5, D0 + .25, D0 + .62); this.prim(x0, x1, z0, z1, .58); }
+    put(-L - .1, L + .1, D0 - .05, D1 + .05, ROOF, ROOF + ROOF_T, '#2c6e63', 1); put(-L - .1, L + .1, D1 + .05, D1 + .09, ROOF - .1, ROOF + ROOF_T + .04, '#f3e3c0', 1);
+    const [x0, x1, z0, z1] = span(-L - .1, L + .1, D0 - .05, D1 + .09); this.prim(x0, x1, z0, z1, ROOF + ROOF_T).over = ROOF - .15; this.solids.push([x0, x1, ROOF, ROOF + ROOF_T, z0, z1]);
+    // znak: niebieska tablica z autobusem
+    put(L + .32, L + .4, D1 - .1, D1 - .02, CURB, 3.1, '#6d7478', 1); for (const [a, b, c, d, y, Y, q] of [[.02, .7, -.12, 0, 2.5, 3.18, '#1f5fa8'], [.12, .6, -.14, .02, 2.72, 3.05, '#ffffff'], [.17, .55, -.15, .03, 2.86, 2.98, '#1f5fa8'], [.18, .27, -.14, .02, 2.62, 2.74, '#ffffff'], [.45, .54, -.14, .02, 2.62, 2.74, '#ffffff']]) put(L + a, L + b, D1 + c, D1 + d, y, Y, q, 1);
+    const n = this.stops.length, [x, z] = at(o, B - 1.4), [fx, fz] = at(o, B + 4.5), a = hash(n, 51) * 6.283, q = 5 + hash(n, 52) * 12;
+    this.stops.push({ n, x, z, x0, x1, z0, z1, front: { x: fx, z: fz }, area: { x: x + Math.cos(a) * q, z: z + Math.sin(a) * q } }); // area: środek koła, które widzą gołębie
+  }
+
+  /* ----- co widać: kwartały zasłonięte bliższymi budynkami nie trafiają do karty ----- */
+  sightInit() {
+    this.blocks = []; const by = {}; for (const [x, z, w, d, h] of this.mapRects) (by[blockOf(x + w / 2, z + d / 2)] ||= []).push([x, x + w, z, z + d, h - .05]);
+    for (let k = 0; k < SIDE * SIDE; k++) { const cx = ((k / SIDE | 0) - HALF_N) * PITCH, cz = (k % SIDE - HALF_N) * PITCH, m = PITCH / 2 + 3; this.blocks.push({ k, x0: cx - m, x1: cx + m, z0: cz - m, z1: cz + m, cx, cz, top: this.tops[k] || 1, parts: this.parts[k], trees: this.inBlock[k], walls: by[k] || [], near: 0, seen: true }); }
+    this.order = [...this.blocks]; this.hor = new Float32Array(BINS); this.eye = { x: 1e9, y: 0, z: 0, far: 0, lod: 0 };
+  }
+  /** Ustawia widoczne kwartały i drzewa dla oka w punkcie e (w goglach także dla e2); dalej niż far jest już tylko mgła. */
+  see(e, far = Infinity, lod = 1, e2 = null) {
+    const E = this.eye; if (Math.abs(e.x - E.x) + Math.abs(e.y - E.y) + Math.abs(e.z - E.z) < .02 && E.far === far && E.lod === lod) return; E.x = e.x; E.y = e.y; E.z = e.z; E.far = far; E.lod = lod;
+    for (const b of this.blocks) b.now = false; this.sweep(e, far); if (e2) this.sweep(e2, far); for (const b of this.blocks) this.show(b, b.now);
+    this.far.visible = Math.max(Math.abs(e.x), Math.abs(e.z)) + far > LIMIT + 15;
+    const T = this.treeMesh, D = 3600 * lod * lod; for (let i = 0; i < this.trees.length; i++) { const t = this.trees[i]; if (!this.blocks[t[3]].seen) continue; const dx = t[0] - e.x, dz = t[1] - e.z, far = dx * dx + dz * dz > D; if (far !== t[4]) { t[4] = far; T.setGeometryIdAt(i, far ? T.low : T.high); } }
+  }
+  sweep({ x, y, z }, far) {
+    const hor = this.hor.fill(-1e9);
+    for (const b of this.order) { const dx = Math.max(b.x0 - x, 0, x - b.x1), dz = Math.max(b.z0 - z, 0, z - b.z1); b.near = dx * dx + dz * dz; }
+    this.order.sort((a, b) => a.near - b.near);
+    for (const b of this.order) {
+      const d = Math.sqrt(b.near); if (d >= far) return; if (d < 1) b.now = true;
+      if (!b.now) {
+        span(b.x0, b.x1, b.z0, b.z1, x, z); const up = b.top - y, fx = Math.max(x - b.x0, b.x1 - x), fz = Math.max(z - b.z0, b.z1 - z), s = up > 0 ? up / d : up / Math.sqrt(fx * fx + fz * fz);
+        for (let i = Math.floor(SP.a); i <= SP.b + 1; i++) if (s > hor[mod(i)]) { b.now = true; break; }
+      }
+      for (const w of b.walls) { // budynek zakrywa za sobą wszystko poniżej linii dachu
+        if (x > w[0] && x < w[1] && z > w[2] && z < w[3]) continue; span(w[0], w[1], w[2], w[3], x, z); const up = w[4] - y;
+        for (let i = Math.ceil(SP.a); i <= SP.b; i++) { const j = mod(i), q = cross(w, x, z, j, up > 0); if (q !== null) { const s = up / Math.max(q, .01); if (s > hor[j]) hor[j] = s; } }
+      }
+    }
+  }
+  show(b, on) { if (b.seen === on) return; b.seen = on; for (const [m, id] of b.parts) m.setVisibleAt(id, on); for (const id of b.trees) this.treeMesh.setVisibleAt(id, on); }
+  /** Do liczenia cienia: wszystko widoczne. */
+  seeAll() { for (const b of this.blocks) this.show(b, true); this.eye.x = 1e9; }
+
   /* ----- siatki ----- */
   finish() {
     const mats = { plain: new THREE.MeshLambertMaterial({ vertexColors: true }), sign: new THREE.MeshLambertMaterial({ map: signTexture(), vertexColors: true }) };
     this.lit = []; for (const k in FACADES) { mats[k] = new THREE.MeshLambertMaterial({ map: FACADES[k](), vertexColors: true }); if (GLOW[k]) { mats[k].emissive.set('#ffbe62'); mats[k].emissiveMap = GLOW[k](); mats[k].emissiveIntensity = 0; this.lit.push(mats[k]); } }
-    for (const k in this.geos) { const m = new THREE.Mesh(this.geos[k].build(), mats[k.split('|')[0]]); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; this.group.add(m); }
+    { const [W, c] = this.ground, g = new Geo(); g.poly([[-W, 0, W], [W, 0, W], [W, 0, -W], [-W, 0, -W]], [[0, 0], [1, 0], [1, 1], [0, 1]], col(c)); const m = new THREE.Mesh(g.build(), mats.plain.clone()); m.receiveShadow = true; m.matrixAutoUpdate = false; m.renderOrder = 1; this.group.add(m); } // jezdnia na końcu: większość zasłania reszta
+    this.tops = []; this.parts = Array.from({ length: SIDE * SIDE }, () => []);
+    for (const mat in this.geos) { // jedno wywołanie rysowania na materiał, a w nim tylko widoczne kwartały
+      const list = Object.entries(this.geos[mat]), V = list.reduce((n, [, g]) => n + g.p.length / 3, 0), I = list.reduce((n, [, g]) => n + g.i.length, 0), m = new THREE.BatchedMesh(list.length, V, I, mats[mat]);
+      for (const [k, g] of list) { const id = m.addInstance(m.addGeometry(g.build())); this.parts[k].push([m, id]); let top = 0; for (let i = 1; i < g.p.length; i += 3) if (g.p[i] > top) top = g.p[i]; this.tops[k] = Math.max(this.tops[k] || 0, top); }
+      m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; m.frustumCulled = false; this.group.add(m);
+    }
     this.geos = null;
     // drzewa
-    const parts = [], push = (g, hex, j = 0) => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, c = new Float32Array(p.count * 3), k = col(hex); for (let i = 0; i < p.count; i++) { const s = .72 + .28 * clamp((p.getY(i) - 1.5) / 4, 0, 1) + (j ? ((i / 3 | 0) * 7 % 5) * .02 : 0); c[i * 3] = k.r * s; c[i * 3 + 1] = k.g * s; c[i * 3 + 2] = k.b * s; } parts.push([p.array, c]); };
-    push(new THREE.CylinderGeometry(.13, .2, 2.4, 5).translate(0, 1.2, 0), '#7a5636');
-    for (const [x, y, z, s] of [[0, 3.4, 0, 1.55], [.7, 4.3, .3, 1.1], [-.6, 4.1, -.5, 1.05]]) push(new THREE.IcosahedronGeometry(s, 1).translate(x, y, z), '#7fa348', 1);
-    const n = parts.reduce((a, p) => a + p[0].length, 0), P = new Float32Array(n), C = new Float32Array(n); let o = 0; for (const [p, c] of parts) { P.set(p, o); C.set(c, o); o += p.length; }
-    const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(P, 3)); tg.setAttribute('color', new THREE.BufferAttribute(C, 3)); tg.computeVertexNormals();
-    const tm = new THREE.InstancedMesh(tg, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), this.trees.length), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
-    this.trees.forEach(([x, z, s], i) => { M.compose(new THREE.Vector3(x, CURB, z), Q.setFromAxisAngle(Y, i * 2.4), new THREE.Vector3(s, s * (1 + (i % 3) * .1), s)); tm.setMatrixAt(i, M); tm.setColorAt(i, new THREE.Color().setHSL(.0, 0, 1).lerp(col(['#ffffff', '#ffe2a0', '#d8ffd0', '#ffc890'][i % 4]), .55)); });
-    tm.castShadow = tm.receiveShadow = true; tm.frustumCulled = false; this.group.add(tm);
+    const tree = detail => {
+      const parts = [], push = (g, hex, j = 0) => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, c = new Float32Array(p.count * 3), k = col(hex); for (let i = 0; i < p.count; i++) { const s = .72 + .28 * clamp((p.getY(i) - 1.5) / 4, 0, 1) + (j ? ((i / 3 | 0) * 7 % 5) * .02 : 0); c[i * 3] = k.r * s; c[i * 3 + 1] = k.g * s; c[i * 3 + 2] = k.b * s; } parts.push([p.array, c]); };
+      push(new THREE.CylinderGeometry(.13, .2, 2.4, detail ? 5 : 3, 1, true).translate(0, 1.2, 0), '#7a5636');
+      for (const [x, y, z, s] of [[0, 3.4, 0, 1.55], [.7, 4.3, .3, 1.1], [-.6, 4.1, -.5, 1.05]]) push(new THREE.IcosahedronGeometry(detail ? s : s * 1.07, detail).translate(x, y, z), '#7fa348', 1);
+      const n = parts.reduce((a, p) => a + p[0].length, 0), P = new Float32Array(n), C = new Float32Array(n); let o = 0; for (const [p, c] of parts) { P.set(p, o); C.set(c, o); o += p.length; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('color', new THREE.BufferAttribute(C, 3)); g.computeVertexNormals(); return g;
+    }, near = tree(1), low = tree(0), N0 = this.trees.length, M = new THREE.Matrix4(), Q = new THREE.Quaternion(), Y = new THREE.Vector3(0, 1, 0);
+    const tm = this.treeMesh = new THREE.BatchedMesh(N0, near.attributes.position.count + low.attributes.position.count, 0, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })); tm.high = tm.addGeometry(near); tm.low = tm.addGeometry(low);
+    const inBlock = Array.from({ length: SIDE * SIDE }, () => []);
+    this.trees.forEach((t, i) => { const [x, z, s] = t, k = blockOf(x, z); tm.addInstance(tm.high); M.compose(new THREE.Vector3(x, CURB, z), Q.setFromAxisAngle(Y, i * 2.4), new THREE.Vector3(s, s * (1 + (i % 3) * .1), s)); tm.setMatrixAt(i, M); tm.setColorAt(i, new THREE.Color().setHSL(.0, 0, 1).lerp(col(['#ffffff', '#ffe2a0', '#d8ffd0', '#ffc890'][i % 4]), .55)); t[3] = k; t[4] = false; inBlock[k].push(i); this.tops[k] = Math.max(this.tops[k] || 0, 5.6 * s * 1.2 + CURB); });
+    this.inBlock = inBlock; tm.castShadow = tm.receiveShadow = true; tm.frustumCulled = false; this.group.add(tm);
     // przedmieścia za granicą mapy: tylko tło
     const r = rng(99), N = 420, far = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, .5, 0), new THREE.MeshLambertMaterial(), N);
     for (let i = 0; i < N; i++) { const a = r() * 6.283, d = r.range(LIMIT + 40, 620), side = Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))); M.compose(new THREE.Vector3(Math.cos(a) * d / side, -.1, Math.sin(a) * d / side), Q.identity(), new THREE.Vector3(r.range(14, 34), r.range(8, 34) + (r() < .08 ? 40 : 0), r.range(14, 34))); far.setMatrixAt(i, M); far.setColorAt(i, col(r.pick(['#d9b48c', '#c9c2b4', '#cf9a7c', '#b9c3c4']))); }
-    far.frustumCulled = false; this.group.add(far);
+    far.frustumCulled = false; this.far = far; this.group.add(far);
     const land = new THREE.Mesh(new THREE.CircleGeometry(900, 40).rotateX(-Math.PI / 2).translate(0, -.12, 0), new THREE.MeshLambertMaterial({ color: '#8d9a63' })); this.group.add(land);
   }
 }

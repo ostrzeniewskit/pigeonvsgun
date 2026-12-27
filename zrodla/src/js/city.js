@@ -1,6 +1,6 @@
 // Miasto: siatka 9×9 kwartałów z ziarna. Geometria i kolizje powstają z tych samych brył.
 import * as THREE from 'three';
-import { rng, hash, clamp } from './util.js';
+import { rng, clamp } from './util.js';
 
 export const PITCH = 58, BLOCK = 42, HALF_N = 4;
 export const LIMIT = (HALF_N + 0.5) * PITCH + 6; // granica mapy
@@ -176,7 +176,7 @@ export class City {
   face(mat, f, x0, x1, y0, y1, z0, z1, c, nu = 1, nv = 1, low = 1, uv0) {
     const v = f === 's' ? [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]] : f === 'n' ? [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]]
       : f === 'e' ? [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]] : f === 'w' ? [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]]
-        : [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]];
+        : f === 'b' ? [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]] : [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]];
     this.geo(mat, (x0 + x1) / 2, (z0 + z1) / 2).poly(v, uv0 || [[0, 0], [nu, 0], [nu, nv], [0, nv]], c, low);
   }
   box(x0, x1, y0, y1, z0, z1, hex, solid = true, low = .75) {
@@ -357,12 +357,13 @@ export class City {
     for (const k of [-1, 0, 1]) put(k * (L - .06) - .06, k * (L - .06) + .06, D0, D0 + .19, CURB, ROOF, dark);
     for (const [k, a, b] of [[-1, '#d8553d', '#f3e3c0'], [1, '#e0a52b', '#24466e']]) { const e = k * (L - .1); put(e - .09, e + .09, D0 + .1, D1 - .45, CURB, ROOF, dark); put(e - .11, e + .11, D0 + .4, D1 - .65, .55, 2.35, a); put(e - .12, e + .12, D0 + .6, D1 - .85, .9, 1.5, b); } // boki z plakatem
     put(-L + .5, L - .5, D0 + .25, D0 + .62, .5, .58, '#9a6a3e'); for (const k of [-1.7, 0, 1.7]) put(k - .05, k + .05, D0 + .3, D0 + .55, CURB, .5, dark, 1); { const [x0, x1, z0, z1] = span(-L + .5, L - .5, D0 + .25, D0 + .62); this.prim(x0, x1, z0, z1, .58); }
+    { const [x0, x1, z0, z1] = span(-L - .1, L + .1, D0 - .05, D1 + .09); this.face('plain', 'b', x0, x1, ROOF, ROOF + ROOF_T, z0, z1, col('#7d9a93')); } // spód: bez niego dach od dołu jest przezroczysty
     put(-L - .1, L + .1, D0 - .05, D1 + .05, ROOF, ROOF + ROOF_T, '#2c6e63', 1); put(-L - .1, L + .1, D1 + .05, D1 + .09, ROOF - .1, ROOF + ROOF_T + .04, '#f3e3c0', 1);
     const [x0, x1, z0, z1] = span(-L - .1, L + .1, D0 - .05, D1 + .09); this.prim(x0, x1, z0, z1, ROOF + ROOF_T).over = ROOF - .15; this.solids.push([x0, x1, ROOF, ROOF + ROOF_T, z0, z1]);
     // znak: niebieska tablica z autobusem
     put(L + .32, L + .4, D1 - .1, D1 - .02, CURB, 3.1, '#6d7478', 1); for (const [a, b, c, d, y, Y, q] of [[.02, .7, -.12, 0, 2.5, 3.18, '#1f5fa8'], [.12, .6, -.14, .02, 2.72, 3.05, '#ffffff'], [.17, .55, -.15, .03, 2.86, 2.98, '#1f5fa8'], [.18, .27, -.14, .02, 2.62, 2.74, '#ffffff'], [.45, .54, -.14, .02, 2.62, 2.74, '#ffffff']]) put(L + a, L + b, D1 + c, D1 + d, y, Y, q, 1);
-    const n = this.stops.length, [x, z] = at(o, B - 1.4), [fx, fz] = at(o, B + 4.5), a = hash(n, 51) * 6.283, q = 5 + hash(n, 52) * 12;
-    this.stops.push({ n, x, z, x0, x1, z0, z1, front: { x: fx, z: fz }, area: { x: x + Math.cos(a) * q, z: z + Math.sin(a) * q } }); // area: środek koła, które widzą gołębie
+    const n = this.stops.length, [x, z] = at(o, B - 1.4), [fx, fz] = at(o, B + 4.5);
+    this.stops.push({ n, x, z, x0, x1, z0, z1, front: { x: fx, z: fz } });
   }
 
   /* ----- co widać: kwartały zasłonięte bliższymi budynkami nie trafiają do karty ----- */

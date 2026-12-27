@@ -126,7 +126,7 @@ export class PigeonRenderer {
     this.color = new Float32Array(max * 3); this.vis = new Uint8Array(max); this.fold = new Float32Array(max).fill(1); this.beat = new Float32Array(max); this.tuck = new Float32Array(max); this.S = new Float32Array(max * F); this.stats = { near: 0, far: 0, skip: 0 }; this.free = [];
     this.R = new THREE.Matrix4(); this.M = new THREE.Matrix4(); this.X = new THREE.Matrix4(); this.e = new THREE.Euler(0, 0, 0, 'YXZ'); for (let i = 0; i < max; i++) this.tint(i, i);
   }
-  tint(i, seed) { new THREE.Color(TINT[Math.floor(hash(seed, 2) * TINT.length)]).toArray(this.color, i * 3); }
+  tint(i, seed, gold = false) { (gold ? new THREE.Color().setRGB(2.1, 1.15, .16) : new THREE.Color(TINT[Math.floor(hash(seed, 2) * TINT.length)])).toArray(this.color, i * 3); }
   hide(i) { this.vis[i] = 0; }
   /** Kopia wszystkiego, co widać: do powtórki. Zużyte kopie wracają przez recycle(). */
   snap() { for (let i = 0, o = 0; i < this.max; i++, o += F) { this.S[o] = this.vis[i]; this.S[o + 10] = this.fold[i]; this.S[o + 11] = this.beat[i]; this.S[o + 12] = this.tuck[i]; } const c = this.free.pop() || new Float32Array(this.S.length); c.set(this.S); return c; }

@@ -544,7 +544,7 @@ function checkFast(dt) {
 function swap(w) { if (!me || me.role !== 's' || me.dead || w === me.w) return; if (w === 2 && !fast) return toast('Szybkostrzelna działa, gdy strzelców jest mniej niż gołębi'); me.w = myW = w; me.reload = Math.max(me.reload, .45); toast(WEAPONS[w].name); sfx.play('reload', me); }
 function stepPellets(dt) {
   for (const p of pellets) {
-    if (!p.on) continue; const s0 = p.s, s1 = Math.min(p.max, s0 + p.W.speed * dt); p.s = s1; const at = s => V(p.o.x + p.d.x * s, p.o.y + p.d.y * s, p.o.z + p.d.z * s), { x: OX, y: OY, z: OZ } = p.o, { x: DX, y: DY, z: DZ } = p.d; let hitS = Infinity, hit = null;
+    if (!p.on || p.on === 'menu') continue; const s0 = p.s, s1 = Math.min(p.max, s0 + p.W.speed * dt); p.s = s1; const at = s => V(p.o.x + p.d.x * s, p.o.y + p.d.y * s, p.o.z + p.d.z * s), { x: OX, y: OY, z: OZ } = p.o, { x: DX, y: DY, z: DZ } = p.d; let hitS = Infinity, hit = null;
     if (p.own) {
       const test = (x, y, z, r, h) => { const ax = x - OX, ay = y - OY, az = z - OZ, m = ax * DX + ay * DY + az * DZ, s = m < s0 ? s0 : m > s1 ? s1 : m, ex = ax - DX * s, ey = ay - DY * s, ez = az - DZ * s; if (ex * ex + ey * ey + ez * ez < r * r && s < hitS) { hitS = s; hit = h; } }, R = p.own.ai ? .36 : p.W.radius + (vr.on ? .08 : 0);
       for (let i = 0; i < NB; i++) { const b = botPos[i]; if (b.live && !p.hits.has(i)) test(b.x, b.y + .3, b.z, R, { i }); } for (const g of byRole('g')) if (!g.dead && !(g.safe > now()) && !p.hits.has(g.id)) test(g.x, g.y + .3, g.z, R, { g });
@@ -560,7 +560,7 @@ const camP = V(0, 20, 40);
 const follow = V(0, -999, 0); let reach = 3.2, rise = 0, squatK = 0;
 function viewDesktop(dt, t) {
   rig.position.set(0, 0, 0); let fov = 72; viewGun.visible = false; $('scope').hidden = true;
-  if (!playing() || !me) { const a = t * .05; camera.position.set(Math.sin(a) * 37, 25 + Math.sin(a * 2) * 3, Math.cos(a) * 37); camera.lookAt(0, 11, 0); if (innerWidth > 900) camera.rotateY(.28); fov = 66; }
+  if (!playing() || !me) { const a = t * .05; menuCam(a, dt); fov = 60; }
   else if (me.role === 'g' && me.dead && me.lives <= 0) { const h = byRole('s').find(v => !v.dead) || byRole('s')[0] || me; camP.lerp(V(h.x + Math.sin(look.yaw) * 7, h.y + 5, h.z + Math.cos(look.yaw) * 7), 1 - Math.exp(-4 * dt)); camera.position.copy(camP); camera.lookAt(h.x, h.y + 1.3, h.z); }
   else if (me.role === 's') {
     zoom = damp(zoom, mine.aim && !me.dead && !paused ? 1 : 0, 14, dt); fov = lerp(72, WEAPONS[me.w].zoom, zoom); camera.position.set(me.x, me.y + (me.dead ? .4 : eyeOf(me) + (me.ground ? Math.sin(t * 11) * Math.min(.035, me.speed * .007) : 0)), me.z); camera.rotation.set(look.pitch, look.yaw, me.dead ? .9 : 0, 'YXZ'); camP.copy(camera.position);
@@ -576,6 +576,37 @@ function viewDesktop(dt, t) {
   const near = me?.role === 's' ? .05 : .1; if (camera.near !== near) { camera.near = near; camera.updateProjectionMatrix(); } // dalej od oka = dokładniejsza głębia, dalekie szyldy i okna nie migoczą
   if (Math.abs(camera.fov - fov) > .05) { camera.fov = damp(camera.fov, fov, 12, dt); camera.updateProjectionMatrix(); }
 }
+// Menu: strzelcy chodzą po rynku i celują do krążących ptaków. Strzały są nieme i nikogo nie trafiają.
+const STAGE = { x: -22, z: 30, y: 4.4, yaw: -.785 }, SF = dirOf(STAGE.yaw, 0), stageAt = (d, s) => ({ x: STAGE.x + SF.x * d - SF.z * s, z: STAGE.z + SF.z * d + SF.x * s });
+const CAST = [[11, 1.5, 6, .8, 0], [17, -4, 2, -.8, 2]].map(([d, lo, hi, v, w], i) => ({ i, d, lo, hi, v, w, s: (lo + hi) / 2, next: .8 + i * .9, yaw: STAGE.yaw, pitch: 0, h: null })), FLOCK = 9, SLOT_G = SLOT_P + FLOCK, PERCH = { ...stageAt(43.3, -12), y: 0 };
+const LOOP = Array.from({ length: FLOCK }, (_, i) => ({ w: i * 2.1, v: 10 + i % 3 * 1.5, rd: 7 + i % 3 * 1.5, rs: 12 + i % 4 * 2, y: 8.2 + i % 5 * .8 })); // elipsy nad placem, prędkość jak w grze (m/s)
+let coverT = 0, coverX = 0, coverY = 0;
+function menuCam(a, dt) { // środek kadru wypada tam, gdzie miasta nie zasłania panel
+  if ((coverT -= dt) < 0) { coverT = .5; const q = $(phase === 'lobby' ? 'lobby' : 'menu'), r = q.getBoundingClientRect(); coverX = r.width < innerWidth * .9 ? r.width / innerWidth : 0; coverY = r.top > 40 ? 1 - r.top / innerHeight : 0; }
+  const ty = Math.tan(30 * Math.PI / 180), k = camera.aspect; camera.position.set(STAGE.x + Math.sin(a * 2) * .8, STAGE.y + Math.sin(a * 3) * .25, STAGE.z + Math.sin(a * 2) * .8); camera.rotation.set(-.02 - Math.atan(ty * coverY) * 1.25, STAGE.yaw + Math.sin(a * 2) * .07 + Math.atan(ty * k * coverX), 0, 'YXZ');
+}
+function drawCast(dt, t, eye) {
+  const on = !playing(), flock = [];
+  if (on !== !!CAST.on) for (let i = 0; i <= FLOCK; i++) if (on) birds.tint(SLOT_P + i, i * 37 + 5, i === FLOCK); else birds.hide(SLOT_P + i);
+  CAST.on = on;
+  if (on) {
+    LOOP.forEach((f, i) => {
+      const dw = Math.hypot(f.rd * Math.sin(f.w), f.rs * Math.cos(f.w)); f.w += f.v * dt / dw; const cs = Math.cos(f.w), sn = Math.sin(f.w), q = { ...stageAt(22 + f.rd * cs, 2 + f.rs * sn), y: f.y + Math.sin(f.w * 2 + i) * .6 }, n = stageAt(22 + f.rd * cs - f.rd * sn * .01, 2 + f.rs * sn + f.rs * cs * .01);
+      flock.push(q); birds.set(SLOT_P + i, { ...q, yaw: yawOf(n.x - q.x, n.z - q.z), pitch: 0, roll: -.45, mode: Math.sin(f.w * 2 + i) > .35 ? 3 : 2, peck: 0 }, t, dt);
+    });
+    PERCH.y ||= city.H(PERCH.x, PERCH.z); const look = Math.floor(t / 2.5); // złoty gołąb siedzi na kalenicy ratusza i się rozgląda
+    birds.set(SLOT_G, { x: PERCH.x, y: PERCH.y + .1, z: PERCH.z, yaw: STAGE.yaw + 1.9 + (hash(look, 3) - .5) * .9, pitch: 0, roll: 0, mode: 0, peck: Math.max(0, Math.sin(t * 5)) * (hash(look, 8) > .7 ? .5 : 0) }, t, dt);
+  }
+  for (const c of CAST) {
+    if (!on) { if (c.h) c.h.group.visible = false; continue; } if (!c.h) { c.h = new Human(c.i * 7 + 1); scene.add(c.h.group); } c.h.group.visible = true;
+    const p0 = stageAt(c.d, c.s); let speed = 0, yaw, pitch = 0; const b = flock[(c.i * 2 + Math.floor(t / 7)) % FLOCK], D = Math.hypot(b.x - p0.x, b.z - p0.z); c.next -= dt;
+    if (c.next < 1.8) { yaw = yawOf(b.x - p0.x, b.z - p0.z); pitch = Math.atan2(b.y - 1.5, D); if (c.next <= 0) { c.next = 4 + hash(c.i, Math.floor(t)) * 4; const d = dirOf(c.yaw + .03, c.pitch + .03), p = pellets.find(q => !q.on); if (p) silent(p, new THREE.Vector3(p0.x + d.x, CURB_Y + 1.45 + d.y, p0.z + d.z), d); } }
+    else { c.s += c.v * dt * 1.5; if (c.s > c.hi) c.v = -Math.abs(c.v); if (c.s < c.lo) c.v = Math.abs(c.v); const n = stageAt(c.d, c.s + Math.sign(c.v)); yaw = yawOf(n.x - p0.x, n.z - p0.z); speed = 1.5; }
+    c.yaw += wrapAngle(yaw - c.yaw) * Math.min(1, dt * 7); c.pitch = damp(c.pitch, pitch, 7, dt); const y = city.H(p0.x, p0.z, 1); c.h.update({ x: p0.x, y, z: p0.z, yaw: c.yaw, pitch: c.pitch, speed, w: c.w, dirt: 0 }, dt); blobs.add(p0.x, y, p0.z, .75, eye);
+  }
+}
+const CURB_Y = .15; function silent(p, o, d) { p.on = 'menu'; p.m.visible = true; p.m.position.copy(o); p.m.lookAt(o.x + d.x, o.y + d.y, o.z + d.z); p.dir = new THREE.Vector3(d.x, d.y, d.z); p.age = 0; }
+function drawSilent(dt) { for (const p of pellets) if (p.on === 'menu') { p.age += dt; p.m.position.addScaledVector(p.dir, 90 * dt); if (p.age > .45 || playing()) { p.on = false; p.m.visible = false; } } }
 const tmp = {};
 function drawBirds(dt, t) {
   const eye = camera.getWorldPosition(V(0, 0, 0)); blobs.begin();
@@ -591,7 +622,7 @@ function drawBirds(dt, t) {
   }
   beacon.visible = !!(asBird && foe && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = 0; if (asBird && playing()) for (const a of all) if (a.role === 's') { const q = hideout(a); if (q) foeHid = Math.max(foeHid, q === true ? 1 : 2); }
   corpses.forEach((c, i) => { const u = t - c.t; if (u > 9 || u < 0) return birds.hide(SLOT_C + i); const h = city.H(c.x, c.z, c.y); c.vy -= 11 * dt; c.y = Math.max(h, c.y + c.vy * dt); const down = c.y <= h; if (!down) c.spin += dt * 9; birds.set(SLOT_C + i, { x: c.x, y: c.y - (down ? .12 : 0), z: c.z, yaw: c.spin, pitch: down ? 0 : c.spin, roll: down ? 2.9 : c.spin * .7, mode: down ? 0 : 3, peck: 0 }, t, dt); });
-  drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); torchSpot(dt); drawEyes(t);
+  drawCast(dt, t, eye); drawSilent(dt); drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); torchSpot(dt); drawEyes(t);
   blobs.end();
 }
 /** Pomija wszystko, czego z tej kamery nie widać: zasłonięte kwartały, drzewa i ptaki poza kadrem oraz to, co całkiem ginie we mgle. */
@@ -635,7 +666,7 @@ function hint() { const g = me.role === 'g'; touch.reset(); touchKeys(); $('hint
 /* ================= menu ================= */
 let phase = 'menu';
 // Film z rozgrywki leci w menu bez dźwięku i staje po wejściu do pokoju lub gry; w wersji jednoplikowej go nie ma.
-function film(on) { const v = $('film'); if (!v) return; if (on && !matchMedia('(prefers-reduced-motion:reduce)').matches) v.play().catch(() => { v.muted = true; v.play().catch(() => { }); }); else v.pause(); }
+function film(on) { const v = $('film'); if (!v || !v.offsetWidth) return v?.pause(); if (on && !matchMedia('(prefers-reduced-motion:reduce)').matches) v.play().catch(() => { v.muted = true; v.play().catch(() => { }); }); else v.pause(); }
 function setPhase(p) { phase = p; $('app').dataset.phase = p; $('menu').hidden = p !== 'menu'; $('lobby').hidden = p !== 'lobby'; $('hud').hidden = p !== 'play'; film(p === 'menu'); showCrew(); if (p !== 'play') { $('pause').hidden = true; paused = false; document.exitPointerLock?.(); } }
 function say(s) { $('msg').textContent = s; $('msgLobby').textContent = s; }
 function takeForm() { nick = $('nick').value.trim().slice(0, 14) || (pref === 'g' ? 'Gołąb' : 'Strzelec'); store.set('nick', $('nick').value.trim()); store.set('role', pref); sfx.unlock(); say(''); }
@@ -650,6 +681,7 @@ function showCrew() {
   const c = crewOf(); for (const b of document.querySelectorAll('[data-bot]')) { const k = b.dataset.bot, low = phase === 'menu' && k !== 'b' + pref ? 1 : 0; b.querySelector('output').textContent = c[k]; const [less, more] = b.querySelectorAll('button'); less.disabled = c[k] <= low; more.disabled = c[k] >= MAXBOT; }
   $('pauseBots').hidden = !net || !isHost();
 }
+for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { for (const q of document.querySelectorAll('[data-tab]')) q.setAttribute('aria-selected', q === b); for (const q of document.querySelectorAll('[data-pane]')) q.hidden = q.dataset.pane !== b.dataset.tab; };
 document.querySelectorAll('[data-bot]').forEach(b => b.querySelectorAll('button').forEach((q, i) => q.onclick = () => { const c = crewOf(), k = b.dataset.bot; c[k] = botN(c[k] + (i ? 1 : -1)); if (c === crew) store.set(k, c[k]); if (c === match && net instanceof Solo) { crew[k] = c[k]; } showCrew(); }));
 function setPref(r) { pref = r; if (phase === 'menu') { const k = r === 'g' ? 'bs' : 'bg'; crew[k] = Math.max(1, crew[k]); showCrew(); } document.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pick === r)); }
 document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { setPref(b.dataset.pick); store.set('role', pref); if (me && playing()) toast('Nowa rola od następnej rundy'); });

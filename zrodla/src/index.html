@@ -55,8 +55,7 @@ progress{width:100%;height:12px;accent-color:var(--red)}
 .table div,#board div{display:grid;grid-template-columns:1.6fr 1fr 1.2fr .4fr;gap:8px;padding:7px 0;border-top:2px solid #ead9b6}.table .me,#board .me{font-weight:700}.table span,#board span{overflow:hidden;text-overflow:ellipsis}
 #over{display:grid;gap:10px}
 #pause{position:fixed;inset:0;background:rgba(24,38,48,.55);display:grid;place-items:center;padding:14px}#pause>div{max-height:100%;overflow-y:auto;width:min(420px,100%);background:var(--paper);border-radius:14px;padding:24px;display:grid;gap:14px}
-#film{display:block;width:100%;aspect-ratio:16/9;background:#1c2a33;border-radius:14px;flex:none}
-@media(min-width:761px){#film{position:fixed;left:calc(480px + (100vw - 480px)/2);top:50%;translate:-50% -50%;width:min(calc(100vw - 480px - 48px),calc((100dvh - 48px)*16/9),1280px)}}
+#film{display:none}@media(min-width:1100px) and (min-height:560px){#film{display:block;position:fixed;right:20px;bottom:20px;width:clamp(260px,24vw,400px);aspect-ratio:16/9;background:#1c2a33;border:3px solid var(--paper);border-radius:14px}}
 #pad,#keys,#halt{display:none}[data-touch] #pad{display:block;position:absolute;inset:0;pointer-events:auto;touch-action:none}
 #stick{position:fixed;width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;border:3px solid rgba(255,255,255,.75);background:rgba(20,30,38,.3)}#stick.run{border-color:var(--sun)}#nib{position:absolute;inset:29px;border-radius:50%;background:rgba(255,255,255,.9)}
 [data-touch] #keys{display:grid;grid-template-columns:repeat(3,64px);gap:10px;position:absolute;right:max(14px,env(safe-area-inset-right));bottom:18px;pointer-events:none;direction:rtl}
@@ -68,22 +67,24 @@ progress{width:100%;height:12px;accent-color:var(--red)}
 @media(orientation:portrait){[data-touch] #hint{top:220px;padding:0}}
 @media(max-width:760px){#hint{display:none}#map{width:110px;height:110px}#stat{width:150px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.tabs{display:flex;gap:4px;border-bottom:3px solid var(--ink)}.tabs button{flex:1;min-height:42px;padding:0 8px;background:#ead9b6;color:var(--ink);border-radius:10px 10px 0 0;font-size:15px}.tabs [aria-selected=true]{background:var(--ink);color:#fff}
+.panes{display:grid}.panes>*{grid-area:1/1}.panes>[hidden]{display:grid!important;visibility:hidden}[data-pane]{display:grid;gap:10px;align-content:start}
+.err:empty,.small:empty{display:none}.roles button{padding:10px 12px}
+.a{gap:12px;padding:20px 28px}.a h1{font-size:36px}
+.a:has(#load:not([hidden])) #solo{display:none}#load{min-height:46px;align-content:center}
+@media(max-height:730px) and (min-width:761px){.a{gap:9px;padding:14px 28px}.a h1{font-size:33px}.a>p:first-of-type{display:none}}
+@media(max-width:760px){.a{padding:14px 16px;gap:9px}.a h1{font-size:28px}.a p:not(.err){font-size:14px}.roles button{font-size:13px;padding:8px 10px}.roles b{font-size:21px}.tabs button{font-size:14px;padding:0 4px}}
+@media(max-height:480px) and (min-width:600px){.a{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px 22px;align-content:center;align-items:start}.a>*{grid-column:1}.a>.tabs{grid-area:1/2}.a>.panes{grid-area:2/2/span 5/auto}.a h1{font-size:24px;align-self:center}.a>p:first-of-type{display:none}}
 </style>
 </head><body><div id="app" data-phase="menu">
 <canvas id="view" tabindex="-1"></canvas>
-<section id="menu" class="sheet">
-<!--DEMO--><video id="film" src="media/demo.mp4" poster="media/demo.jpg" muted loop playsinline controls preload="auto" aria-label="Demo gry: ta sama chwila z widoku gołębia i strzelca"></video><!--/DEMO-->
-  <h1>Gołąb kontra wiatrówka</h1>
-  <p>Gołębie mają pięć minut, żeby zadziobać albo osrać strzelców. Strzelcy muszą odróżnić graczy od zwykłych ptaków.</p>
-  <div class="pick"><button data-pick="g"><b>Gołąb</b>Udawaj bota, dziobaj, zrzucaj kupy.</button><button data-pick="s"><b>Strzelec</b>Wypatruj, strzelaj z wiatrówki albo strzelby. Gdy strzelców jest mniej niż gołębi, dostajesz broń szybkostrzelną.</button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label><details class="gfx"><summary>Ustawienia grafiki: <b data-gfxname></b></summary><div class="pick" data-gfx></div></details>
-  <label>Twoje imię<input type="text" id="nick" maxlength="14" autocomplete="off"></label>
-  <div><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div>
-  <label id="load">Przygotowuję grę, żeby później nic się nie doczytywało<progress max="1" value="0"></progress></label>
-  <button id="solo" class="main">Trening z komputerem</button>
-  <button id="host">Załóż pokój online</button>
-  <div class="row"><input type="text" id="code" placeholder="Kod pokoju" aria-label="Kod pokoju" maxlength="8" autocomplete="off"><button id="join">Dołącz</button></div>
-  <button class="vr quiet" hidden>Włącz gogle VR</button>
-  <p id="msg" class="err" role="status"></p><p id="where" class="small"></p>
+<section id="menu" class="sheet a">
+<!--DEMO--><video id="film" src="media/demo.mp4" poster="media/demo.jpg" muted loop playsinline controls preload="metadata" aria-label="Demo gry: ta sama chwila z widoku gołębia i strzelca"></video><!--/DEMO-->
+  <h1>Gołąb kontra wiatrówka</h1><p>Gołębie mają pięć minut, żeby zadziobać albo osrać strzelców.</p><div class="pick roles"><button data-pick="g"><b>Gołąb</b>Udawaj bota, dziobaj, zrzucaj kupy.</button><button data-pick="s"><b>Strzelec</b>Znajdź fałszywego gołębia i strzelaj.</button></div><label class="check gold"><input type="checkbox" data-gold disabled><span></span></label>
+  <div class="tabs" role="tablist"><button role="tab" data-tab="play" aria-selected="true">Gra</button><button role="tab" data-tab="bots" aria-selected="false">Boty i pogoda</button><button role="tab" data-tab="gfx" aria-selected="false">Grafika</button></div>
+  <div class="panes"><div data-pane="play"><input type="text" id="nick" maxlength="14" autocomplete="off" placeholder="Twoje imię" aria-label="Twoje imię"><button id="host">Załóż pokój online</button><div class="row"><input type="text" id="code" placeholder="Kod pokoju" aria-label="Kod pokoju" maxlength="8" autocomplete="off"><button id="join">Dołącz</button></div></div><div data-pane="bots" hidden><div><div class="step" data-bot="bg"><span>Gołębie boty</span><button aria-label="Mniej: Gołębie boty">−</button><output>0</output><button aria-label="Więcej: Gołębie boty">+</button></div><div class="step" data-bot="bs"><span>Strzelcy boty</span><button aria-label="Mniej: Strzelcy boty">−</button><output>0</output><button aria-label="Więcej: Strzelcy boty">+</button></div><label class="wx">Pora i pogoda<select data-wx></select></label></div></div><div data-pane="gfx" hidden><div class="gfx"><div class="pick" data-gfx></div></div><p id="where" class="small"></p></div></div>
+  <label id="load">Przygotowuję grę<progress max="1" value="0"></progress></label><button id="solo" class="main">Trening z komputerem</button><button class="vr quiet" hidden>Włącz gogle VR</button><p id="msg" class="err" role="status"></p>
 </section>
 <section id="lobby" class="sheet" hidden>
   <h2>Pokój</h2><div id="roomCode"></div><button id="copy" class="quiet">Kopiuj kod</button>

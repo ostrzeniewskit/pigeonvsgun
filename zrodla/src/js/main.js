@@ -2,13 +2,13 @@
 import * as THREE from 'three';
 import { City, skyTexture, LIMIT, PITCH, BLOCK, HALF_N } from './city.js';
 import { Bots, PigeonRenderer, SIZE, wingGeometry, mirrored } from './pigeons.js';
-import { Human, armory, repeater } from './human.js';
+import { Human, crowd, armory, repeater } from './human.js';
 import * as sfx from './audio.js';
 import { Solo, openRoom, newCode, cleanCode } from './net.js';
 import { RULES, WEAPONS, gunOf, gunLvl, SKILL, EYE, HIDE, STOP, eyeOf, makeActor, stepPigeon, stepHunter, BHOP, moveHunter, PigeonAI, HunterAI, ctl, flyTo, dropPoint } from './actors.js';
 import { Weather, WEATHER } from './weather.js';
 import { Replay } from './replay.js';
-import { Quality } from './quality.js';
+import { Quality, MODES } from './quality.js';
 import { clamp, lerp, damp, dirOf, yawOf, wrapAngle, hash, strHash, dist3 } from './util.js';
 
 const $ = id => document.getElementById(id);
@@ -18,6 +18,8 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 // Cień miasta: blisko oka cztery próbki, a dziewięć tylko na krawędzi cienia, daleko jedna (zamiast kilkunastu wszędzie).
 // Ściana odwrócona od słońca i tak jest w cieniu, więc nie czytamy dla niej mapy cienia (obraz ten sam, mniej pracy karty).
 THREE.ShaderChunk.lights_fragment_begin = THREE.ShaderChunk.lights_fragment_begin.replace(/\( directLight\.visible && receiveShadow \) \? getShadow\( directionalShadowMap/, '( receiveShadow && dot( geometryNormal, directLight.direction ) > 0. ) ? getShadow( directionalShadowMap');
+// Okna świecą tylko o zmroku i w nocy; w dzień nie czytamy obrazka świateł.
+THREE.ShaderChunk.emissivemap_fragment = '#ifdef USE_EMISSIVEMAP\nif ( emissive.r > 0. ) totalEmissiveRadiance *= texture2D( emissiveMap, vEmissiveMapUv ).rgb;\n#endif';
 THREE.ShaderChunk.shadowmap_pars_fragment = THREE.ShaderChunk.shadowmap_pars_fragment.replace(/(#else[^\n]*\s*)shadow = texture2DCompare\( shadowMap, shadowCoord\.xy, shadowCoord\.z \);/, `$1
 			if ( gl_FragCoord.w > .006 ) {
 				vec2 sp = shadowCoord.xy * shadowMapSize, sf = fract( sp ), st = 1. / shadowMapSize, sb = ( floor( sp ) + .5 ) * st; float sz = shadowCoord.z;
@@ -56,16 +58,16 @@ const resize = () => { if (renderer.xr.isPresenting) return; renderer.setSize(in
 resize();
 // Najlepsza grafika: na komputerze do 2 pikseli obrazu na piksel ekranu (limit 14 mln), a gdy karta nie nadąża, nie mniej niż 80% ostrości ekranu.
 const finest = () => { const d = devicePixelRatio, r = coarse ? Math.min(d, 2) : Math.max(2, Math.min(d, 2.5)); return [Math.max(Math.min(d, r), Math.min(r, Math.sqrt(14e6 / Math.max(1, innerWidth * innerHeight)))), d * .8]; };
-const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize, finest);
+const quality = new Quality(renderer, Math.min(devicePixelRatio, coarse ? 1.3 : 1.75), resize, finest, coarse ? 'mid' : 'top');
 addEventListener('resize', () => { if (quality.forced && !renderer.xr.isPresenting) quality.fit(); else resize(); });
 /** Dokładność cienia miasta: zależy od urządzenia, gogli i wymuszonej grafiki. */
 function shade() {
-  const m = sun.shadow.mapSize, [w, h] = vr.on ? quality.forced ? [2048, 2048] : [1024, 1024] : coarse ? [3072, 2560] : quality.forced && renderer.capabilities.maxTextureSize >= 8192 ? [8192, 6656] : [4096, 3328];
+  const m = sun.shadow.mapSize, [w, h] = vr.on ? quality.forced ? [2048, 2048] : [1024, 1024] : quality.mode === 'low' ? [2048, 1664] : coarse ? [3072, 2560] : quality.forced && renderer.capabilities.maxTextureSize >= 8192 ? [8192, 6656] : [4096, 3328];
   if (m.x === w && m.y === h) return; m.set(w, h); sun.shadow.map?.dispose(); sun.shadow.map = null; renderer.shadowMap.needsUpdate = true;
 }
-function showBest() { for (const q of document.querySelectorAll('[data-best]')) q.checked = quality.forced; }
-for (const q of document.querySelectorAll('[data-best]')) q.onchange = () => { quality.force(q.checked); shade(); showBest(); };
-showBest();
+for (const box of document.querySelectorAll('[data-gfx]')) for (const [k, name] of Object.entries(MODES)) { const b = document.createElement('button'), t = document.createElement('b'); b.type = 'button'; b.dataset.mode = k; t.textContent = name[0].toUpperCase() + name.slice(1); b.append(t, { low: 'Słaby sprzęt.', mid: 'Zwykły sprzęt.', top: 'Pełne detale i cienie.' }[k]); b.onclick = () => { quality.choose(k); shade(); calibrate(); showGfx(); }; box.append(b); }
+function showGfx() { for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === quality.mode); for (const q of document.querySelectorAll('[data-gfxname]')) q.textContent = MODES[quality.mode]; }
+showGfx(); $('fps').hidden = coarse; 
 
 /* ================= stan ================= */
 const store = { get: k => { try { return localStorage.getItem('golab.' + k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem('golab.' + k, v); } catch { } } };
@@ -704,7 +706,7 @@ function draw(T) {
   if (replay.on && (vr.on || !playing())) replay.stop();
   if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); cull(camera); renderer.render(scene, camera); }
   $('app').toggleAttribute('data-replay', !!replay.on);
-  if (!vr.on && !replay.on && !document.hidden) quality.tick(raw); else quality.pause();
+  if (!vr.on && !replay.on && !document.hidden) quality.tick(raw, match.ph !== 'play' || paused); else quality.pause(); showFps(n);
 }
 let overAt = 0, replayed = false; $('repSkip').onclick = () => replay.stop();
 function hideMarks() { viewGun.visible = rushM.visible = glareM.visible = smearM.visible = beacon.visible = mark.visible = arc.visible = false; for (const m of [...eyes, ...halos, ...LOOT]) m.visible = false; for (const b of bodies.values()) { b.label.visible = false; if (b.human) b.human.group.visible = false; } for (const q of [...pellets, ...drops]) if (q.m.visible) { q.m.visible = false; } }
@@ -713,17 +715,27 @@ function hideMarks() { viewGun.visible = rushM.visible = glareM.visible = smearM
 const warmLabel = label('.', '#fff'), pause = ms => new Promise(r => setTimeout(r, ms));
 function loading(p) { const on = p < 1; $('load').hidden = !on; $('load').firstElementChild.value = p; for (const id of ['solo', 'host', 'join']) $(id).disabled = on; }
 async function warm() {
-  const man = new Human(0); man.group.visible = false; scene.add(man.group); warmLabel.visible = false; let done = 0; const tick = () => loading(++done / 9);
+  const men = crowd(); men.visible = false; scene.add(men); warmLabel.visible = false; let done = 0; const tick = () => loading(++done / 10);
   const state = (shade, spot, f) => { const a = sun.castShadow, b = weather.spot.visible; sun.castShadow = shade; weather.spot.visible = spot; try { return f(); } catch { } finally { sun.castShadow = a; weather.spot.visible = b; } };
   const compile = async (shade, spot) => { await Promise.race([state(shade, spot, () => renderer.compileAsync(scene, camera))?.catch?.(() => { }), pause(4000)]); tick(); };
   const all = [[true, false], [true, true], [false, false]]; try {
-    await compile(...all[0]); renderer.setAnimationLoop(frame); await Promise.race([Promise.all(['400', '500', '700'].map(w => document.fonts.load(w + ' 20px Rubik', 'Gołąb')).concat(document.fonts.load('20px "Titan One"'))).catch(() => { }), pause(1500)]); tick();
+    await compile(...all[0]); quality.screen(await refresh()); renderer.setAnimationLoop(frame); await Promise.race([Promise.all(['400', '500', '700'].map(w => document.fonts.load(w + ' 20px Rubik', 'Gołąb')).concat(document.fonts.load('20px "Titan One"'))).catch(() => { }), pause(1500)]); tick();
     for (const q of all.slice(1)) { await compile(...q); await pause(20); }
     const maps = new Set(); scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v of [...Object.values(m), ...Object.values(m.uniforms || {}).map(u => u?.value)]) if (v?.isTexture && !v.isRenderTargetTexture && v.image) maps.add(v); });
     for (const t of maps) renderer.initTexture(t); tick(); await pause(20);
     for (const q of all) { state(...q, showAll); tick(); await pause(20); }
-  } finally { scene.remove(man.group); tick(); loading(1); }
+    calibrate(); tick();
+  } finally { scene.remove(men); tick(); loading(1); }
 }
+/** Odstęp między odświeżeniami ekranu w ms, mierzony, zanim gra zacznie rysować. */
+const refresh = () => Promise.race([pause(1200).then(() => 0), new Promise(ok => { const a = []; const f = t => { a.push(t); if (a.length < 26) requestAnimationFrame(f); else { const d = a.slice(1).map((v, i) => v - a[i]).sort((x, y) => x - y); ok(d[d.length >> 1]); } }; requestAnimationFrame(f); })]);
+/** Mierzy kartę na ciężkim widoku miasta i od razu wybiera ostrość, żeby nie zmieniała się w czasie gry. */
+function calibrate() {
+  if (vr.on || document.hidden) return; const cam = new THREE.PerspectiveCamera(75, innerWidth / Math.max(1, innerHeight), .1, 950), gl = renderer.getContext(), px = new Uint8Array(4); cam.position.set(29, 9, 60); cam.rotation.set(-.12, .5, 0, 'YXZ');
+  const draw = () => { const a = performance.now(); renderer.render(scene, cam); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return performance.now() - a; };
+  try { cam.updateMatrixWorld(); cull(cam); quality.plan(() => { draw(); let best = draw(); if (best < 60) for (let i = 0; i < 4; i++) best = Math.min(best, draw()); return best; }); cull(camera); renderer.render(scene, camera); } catch { }
+}
+let fpsN = 0, fpsT = 0; function showFps(n) { fpsN++; if (n - fpsT < 500) return; if (fpsT && n - fpsT < 2000) $('fps').textContent = Math.round(fpsN * 1000 / (n - fpsT)) + ' FPS'; fpsT = n; fpsN = 0; }
 /** Rysuje raz wszystko, także to, co teraz ukryte lub puste, w rogu 8×8 pikseli, i od razu zwykły obraz, więc nic nie mignie. */
 function showAll() {
   const was = [], size = renderer.getSize(new THREE.Vector2());
@@ -733,6 +745,9 @@ function showAll() {
   renderer.render(scene, camera);
 }
 let cooT = 0; showGold(); setPhase('menu'); loading(0); const ready = warm();
-document.addEventListener('visibilitychange', () => { last = performance.now(); });
+document.addEventListener('visibilitychange', () => { last = performance.now(); quality.pause(); });
+// W ukrytej karcie przeglądarka nie rysuje klatek. Gra online liczy się wtedy dalej w rytmie osobnego zegara, więc boty gospodarza i ruch graczy nie stają u innych.
+let beat = 0; const behind = () => { const n = performance.now(); if (!document.hidden || !net?.online || vr.on) { beat = n; return; } let left = Math.min(1, (n - beat) / 1000); beat = n; for (; left > .001; left -= .05) step(Math.min(.05, left)); last = n; };
+try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = behind; w.onerror = () => setInterval(behind, 50); } catch { setInterval(behind, 50); }
 // uchwyt do testów
 window.__gra = { ready, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

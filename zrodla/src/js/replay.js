@@ -24,7 +24,7 @@ export class Replay {
     const c = this.clip; if (!c || c.frames.length < 8) return false; this.clip = null; this.on = c; this.t = c.from; this.i = this.e = 0; this.men = new Map(); this.feathers.clear(); this.pose = null;
     for (const f of c.frames) for (const m of f.men) if (!this.men.has(m.id)) { const h = new Human(strHash(m.id + m.name)); h.group.visible = false; this.scene.add(h.group); this.men.set(m.id, h); } return true;
   }
-  stop() { if (this.men) for (const h of this.men.values()) { this.scene.remove(h.group); h.group.traverse(o => o.geometry?.dispose()); } this.men = null; this.on = null; if (this.shots) for (const m of [...this.shots, ...this.falls]) m.visible = false; if (this.gun) this.gun.visible = false; }
+  stop() { if (this.men) for (const h of this.men.values()) this.scene.remove(h.group); this.men = null; this.on = null; if (this.shots) for (const m of [...this.shots, ...this.falls]) m.visible = false; if (this.gun) this.gun.visible = false; }
   names() { const c = this.on, f = c.frames; const n = (k, id) => f.map(q => q[k].find(a => a.id === id)).find(Boolean)?.name || ''; return [n('gs', c.g), n('men', c.s)]; }
   /** Rysuje oba widoki; zwraca false po końcu nagrania. */
   draw(dt, hide) {

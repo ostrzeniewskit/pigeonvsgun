@@ -106,12 +106,13 @@ class Geo {
 const COLS = {}; const col = h => COLS[h] ||= new THREE.Color(h);
 
 // Horyzont zasłon: 1440 kierunków dookoła oka, w każdym najwyższa zakryta linia (nachylenie).
-const BINS = 1440, TAU = Math.PI * 2, CX = new Float64Array(BINS), CZ = new Float64Array(BINS), SP = { a: 0, b: 0 }; for (let i = 0; i < BINS; i++) { CX[i] = Math.cos(i / BINS * TAU); CZ[i] = Math.sin(i / BINS * TAU); }
+const BINS = 1440, TAU = Math.PI * 2, CX = new Float64Array(BINS), CZ = new Float64Array(BINS), SP = new Float64Array(3); // [od, do, odległość ściany]: stałe miejsce na wyniki, żeby nie tworzyć śmieci w każdej klatce
+ for (let i = 0; i < BINS; i++) { CX[i] = Math.cos(i / BINS * TAU); CZ[i] = Math.sin(i / BINS * TAU); }
 const mod = i => ((i % BINS) + BINS) % BINS;
 /** Przedział kątów (w przedziałkach) prostokąta widzianego z punktu; wynik w SP. */
-function span(x0, x1, z0, z1, x, z) { const m = Math.atan2((z0 + z1) / 2 - z, (x0 + x1) / 2 - x), k = BINS / TAU; let lo = 0, hi = 0; for (let i = 0; i < 4; i++) { let a = Math.atan2((i & 1 ? z1 : z0) - z, (i & 2 ? x1 : x0) - x) - m; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; if (a < lo) lo = a; if (a > hi) hi = a; } SP.a = (m + lo) * k; SP.b = (m + hi) * k; }
+function span(x0, x1, z0, z1, x, z) { const m = Math.atan2((z0 + z1) / 2 - z, (x0 + x1) / 2 - x), k = BINS / TAU; let lo = 0, hi = 0; for (let i = 0; i < 4; i++) { let a = Math.atan2((i & 1 ? z1 : z0) - z, (i & 2 ? x1 : x0) - x) - m; if (a > Math.PI) a -= TAU; else if (a < -Math.PI) a += TAU; if (a < lo) lo = a; if (a > hi) hi = a; } SP[0] = (m + lo) * k; SP[1] = (m + hi) * k; }
 /** Odległość do wejścia (near) lub wyjścia z prostokąta w kierunku j albo null. */
-function cross(w, x, z, j, near) { const dx = CX[j], dz = CZ[j]; let a = 0, b = 1e9; if (Math.abs(dx) > 1e-9) { const p = (w[0] - x) / dx, q = (w[1] - x) / dx; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (x < w[0] || x > w[1]) return null; if (Math.abs(dz) > 1e-9) { const p = (w[2] - z) / dz, q = (w[3] - z) / dz; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (z < w[2] || z > w[3]) return null; return a > b ? null : near ? a : b; }
+function cross(w, x, z, j, near) { const dx = CX[j], dz = CZ[j]; let a = 0, b = 1e9; if (Math.abs(dx) > 1e-9) { const p = (w[0] - x) / dx, q = (w[1] - x) / dx; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (x < w[0] || x > w[1]) return false; if (Math.abs(dz) > 1e-9) { const p = (w[2] - z) / dz, q = (w[3] - z) / dz; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); } else if (z < w[2] || z > w[3]) return false; if (a > b) return false; SP[2] = near ? a : b; return true; }
 
 export class City {
   constructor(seed = 7) {
@@ -387,11 +388,11 @@ export class City {
       const d = Math.sqrt(b.near); if (d >= far) return; if (d < 1) b.now = true;
       if (!b.now) {
         span(b.x0, b.x1, b.z0, b.z1, x, z); const up = b.top - y, fx = Math.max(x - b.x0, b.x1 - x), fz = Math.max(z - b.z0, b.z1 - z), s = up > 0 ? up / d : up / Math.sqrt(fx * fx + fz * fz);
-        for (let i = Math.floor(SP.a); i <= SP.b + 1; i++) if (s > hor[mod(i)]) { b.now = true; break; }
+        for (let i = Math.floor(SP[0]), n = Math.floor(SP[1] + 1); i <= n; i++) if (s > hor[mod(i)]) { b.now = true; break; }
       }
       for (const w of b.walls) { // budynek zakrywa za sobą wszystko poniżej linii dachu
         if (x > w[0] && x < w[1] && z > w[2] && z < w[3]) continue; span(w[0], w[1], w[2], w[3], x, z); const up = w[4] - y;
-        for (let i = Math.ceil(SP.a); i <= SP.b; i++) { const j = mod(i), q = cross(w, x, z, j, up > 0); if (q !== null) { const s = up / Math.max(q, .01); if (s > hor[j]) hor[j] = s; } }
+        for (let i = Math.ceil(SP[0]), n = Math.floor(SP[1]); i <= n; i++) { const j = mod(i); if (cross(w, x, z, j, up > 0)) { const s = up / Math.max(SP[2], .01); if (s > hor[j]) hor[j] = s; } }
       }
     }
   }

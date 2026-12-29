@@ -1,8 +1,10 @@
 // Gołąb kontra wiatrówka: pętla gry, sterowanie, zasady rundy.
 import * as THREE from 'three';
+import { Kebab, KEBAB, eaters } from './kebab.js';
+import { Preview } from './look.js';
 import { Watch, gone } from './watch.js';
 import { City, skyTexture, LIMIT, PITCH, BLOCK, HALF_N } from './city.js';
-import { Bots, PigeonRenderer, SIZE, wingGeometry, mirrored } from './pigeons.js';
+import { Bots, PigeonRenderer, OWN, SIZE, wingGeometry, mirrored } from './pigeons.js';
 import { Human, crowd, armory, repeater } from './human.js';
 import * as sfx from './audio.js';
 import { Solo, openRoom, newCode, cleanCode } from './net.js';
@@ -44,7 +46,7 @@ Object.assign(sun.shadow.camera, { left: -385, right: 385, top: 310, bottom: -31
 renderer.domElement.addEventListener('webglcontextrestored', () => { renderer.shadowMap.needsUpdate = true; weather.paintSkies(); });
 const city = new City(7); scene.add(city.group);
 const weather = new Weather(scene, sun, hemi, city, skyTexture(), renderer);
-const bots = new Bots(city, 11), NB = bots.bots.length, SLOT_P = NB, SLOT_C = NB + 24, SLOT_D = NB + 34, SWARM = 22, SWARMS = 4, birds = new PigeonRenderer(SLOT_D + SWARM * SWARMS); scene.add(birds.group);
+const bots = new Bots(city, 11), NB = bots.bots.length, SLOT_P = NB, SLOT_C = NB + 24, SLOT_D = NB + 34, SWARM = 22, SWARMS = 4, birds = new PigeonRenderer(SLOT_D + SWARM * SWARMS); birds.flock = SLOT_D; scene.add(birds.group);
 const blobs = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), k = g.createRadialGradient(32, 32, 4, 32, 32, 31); k.addColorStop(0, 'rgba(20,28,50,.6)'); k.addColorStop(.5, 'rgba(20,28,50,.42)'); k.addColorStop(1, 'rgba(20,28,50,0)'); g.fillStyle = k; g.fillRect(0, 0, 64, 64);
   const map = new THREE.CanvasTexture(c); map.colorSpace = THREE.SRGBColorSpace; const N = 160, m = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), N), M = new THREE.Matrix4(); m.frustumCulled = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); let n = 0;
@@ -76,7 +78,7 @@ let net = null, me = null, offset = 0, synced = false, seq = 0, ring = [], sendT
 let pref = 'g', nick = '', locals = new Map(), remotes = new Map(), brains = new Map();
 let match = fresh(), round = -1, wasHost = false, lostMsg = '';
 let sens = +(store.get('sens') || 1), muted = false;
-function fresh() { return { ph: 'menu', rd: 0, end: 0, win: '', as: {}, rot: true, ai: true, bg: 0, bs: 0, wx: 'dzien' }; } // bg, bs: ile gołębi i strzelców prowadzi komputer
+function fresh() { return { ph: 'menu', rd: 0, end: 0, win: '', as: {}, rot: true, ai: true, bg: 0, bs: 0, wx: 'dzien', kb: [0, -1, 1e9, -1] }; } // bg, bs: ile gołębi i strzelców prowadzi komputer
 let frameT = 0; const now = () => (frameT || performance.now()) / 1000 + offset; // w trakcie klatki czas stoi, więc ruch jest równy
 const isHost = () => !!net && net.isHost();
 // Lista postaci liczona raz na klatkę (stale() po każdej zmianie składu); nie wolno jej modyfikować.
@@ -90,9 +92,9 @@ const ROLE = { g: 'gołąb', s: 'strzelec' };
 const feathers = (() => {
   const N = 160, m = new THREE.InstancedMesh(new THREE.PlaneGeometry(.07, .2), new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), N), p = Array.from({ length: N }, () => ({ life: 0 })), D = new THREE.Object3D(); let k = 0; m.frustumCulled = false; scene.add(m);
   for (let i = 0; i < N; i++) m.setColorAt(i, new THREE.Color(['#cdd2dc', '#8f96a5', '#ffffff', '#4a4e58'][i % 4]));
-  let busy = 1; return { burst(x, y, z, n, dust) { busy = 6; for (let i = 0; i < n; i++) { const q = p[k++ % N], a = Math.random() * 6.28, s = 1 + Math.random() * 3; Object.assign(q, { x, y, z, vx: Math.cos(a) * s, vy: 1 + Math.random() * 3, vz: Math.sin(a) * s, life: dust ? .5 : 3 + Math.random() * 2, r: Math.random() * 6, s: dust ? .3 : 1 }); } },
+  let busy = 1, fresh = true; return { burst(x, y, z, n, dust) { busy = 6; m.visible = true; for (let i = 0; i < n; i++) { const q = p[k++ % N], a = Math.random() * 6.28, s = 1 + Math.random() * 3; Object.assign(q, { x, y, z, vx: Math.cos(a) * s, vy: 1 + Math.random() * 3, vz: Math.sin(a) * s, life: dust ? .5 : 3 + Math.random() * 2, on: true, low: -1e9, look: i % 5, r: Math.random() * 6, s: dust ? .3 : 1 }); } },
     clear() { busy = 1; for (const q of p) q.life = 0; },
-    step(dt, t) { if (busy < 0) return; busy -= dt; for (let i = 0; i < N; i++) { const q = p[i]; if (q.life > 0) { q.life -= dt; q.vx *= 1 - 2 * dt; q.vz *= 1 - 2 * dt; q.vy = Math.max(-.8, q.vy - 7 * dt); q.x += (q.vx + Math.sin(t * 3 + q.r) * .5) * dt; q.y = Math.max(city.H(q.x, q.z, q.y) + .03, q.y + q.vy * dt); q.z += q.vz * dt; D.position.set(q.x, q.y, q.z); D.rotation.set(t * 2 + q.r, q.r, t + q.r); D.scale.setScalar(q.s * Math.min(1, q.life)); } else D.scale.setScalar(0); D.updateMatrix(); m.setMatrixAt(i, D.matrix); } m.instanceMatrix.needsUpdate = true; } };
+    step(dt, t) { if (busy < 0) { m.visible = false; return; } busy -= dt; let lo = N, hi = -1; for (let i = 0; i < N; i++) { const q = p[i]; if (q.life <= 0 && !q.on && !fresh) continue; lo = Math.min(lo, i); hi = i; q.on = q.life > 0; if (q.on) { q.life -= dt; q.vx *= 1 - 2 * dt; q.vz *= 1 - 2 * dt; q.vy = Math.max(-.8, q.vy - 7 * dt); q.x += (q.vx + Math.sin(t * 3 + q.r) * .5) * dt; if (q.look-- <= 0) { q.look = 4; q.low = city.H(q.x, q.z, q.y) + .03; } q.y = Math.max(q.low, q.y + q.vy * dt); q.z += q.vz * dt; D.position.set(q.x, q.y, q.z); D.rotation.set(t * 2 + q.r, q.r, t + q.r); D.scale.setScalar(q.s * Math.min(1, q.life)); } else D.scale.setScalar(0); D.updateMatrix(); m.setMatrixAt(i, D.matrix); } fresh = false; if (hi < 0) return; const M = m.instanceMatrix; M.clearUpdateRanges(); M.addUpdateRange(lo * 16, (hi - lo + 1) * 16); M.needsUpdate = true; } };
 })();
 const corpses = Array.from({ length: 10 }, () => ({ t: -99 })); let corpseK = 0;
 const drop = (x, y, z, yaw, gold = false) => { birds.tint(SLOT_C + corpseK % 10, corpseK % 10 + SLOT_C, gold); return Object.assign(corpses[corpseK++ % 10], { x, y, z, yaw, vy: 1.5, t: now(), spin: 0 }); };
@@ -199,7 +201,7 @@ const beacon = new THREE.Mesh(new THREE.ConeGeometry(.5, 1, 4).rotateX(Math.PI),
 const bodies = new Map(); // id -> {human,label,slot,role}
 const freeSlots = Array.from({ length: 24 }, (_, i) => SLOT_P + i);
 function bodyFor(a) {
-  const key = a.role + '|' + a.name + (a.gold ? '|z' : ''); let b = bodies.get(a.id); if (b && b.key === key) return b; if (b) dropBody(a.id);
+  const key = a.role + '|' + a.name + '|z' + (a.gold || 0); let b = bodies.get(a.id); if (b && b.key === key) return b; if (b) dropBody(a.id);
   b = { key, role: a.role }; const h = strHash(a.id + a.name);
   if (a.role === 's') { b.human = new Human(h); scene.add(b.human.group); } else { b.slot = freeSlots.shift(); if (b.slot !== undefined) birds.tint(b.slot, h % 999, a.gold); }
   b.label = label(a.name || 'Gracz', a.role === 's' ? '#ffd9a8' : '#bfe8ff'); bodies.set(a.id, b); return b;
@@ -221,7 +223,7 @@ function apply(e) {
     if (w === 1) feathers.burst(from.x + D.x * .3, from.y + D.y * .3, from.z + D.z * .3, 5, true); sfx.play(['shot', 'boom', 'rapid'][w], o); bots.scare(x, z, t);
   } else if (k === 'H') {
     const [, by, id, x, y, z] = e, v = locals.get(id); feathers.burst(x, y, z, 26); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z });
-    if (locals.has(by)) locals.get(by).score++; if (by === me?.id) { toast('Trafiony! To był gracz.'); sfx.play('hit'); }
+    if (locals.has(by)) locals.get(by).score++; if (by === me?.id) { toast('Trafiony! To był gracz.'); sfx.play('hit'); earn('ustrzelone'); }
     if (v && !v.dead) { v.lives--; v.dead = true; v.back = t + RULES.respawn; v.act = null; if (v === me) toast(v.lives > 0 ? `Zestrzelony! Zostały życia: ${v.lives}` : 'Zestrzelony! Koniec żyć, oglądasz do końca rundy.'); }
     feed(`${nameOf(by)} ustrzelił(a) gołębia: ${nameOf(id)}`);
   } else if (k === 'B') {
@@ -237,23 +239,42 @@ function apply(e) {
     const [, id, x, y, z, seed] = e; if (![x, y, z].every(Number.isFinite)) return; summon(id, x, y, z, num(seed)); sfx.play('swarm', { x, y, z }); if (id === me?.id) toast('Chmara! Zmieszaj się z nią.');
   } else if (k === 'X') {
     const [, , id, i, x, y, z] = e; swarmOf(id)?.dead.add(i); if ([x, y, z].every(Number.isFinite)) { feathers.burst(x, y, z, 16); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z }); }
+  } else if (k === 'K') {
+    const [, id, n] = e; if (n !== match.kb[0] || ateN === n) return; ateN = n; const a = views().find(q => q.id === id), v = locals.get(id); if (a) sfx.play('munch', a); feed(`${nameOf(id)} zjadł(a) kebaba`);
+    if (v && !v.dead) { v.hp = Math.min(RULES.hp, v.hp + KEBAB.heal); v.keb = now() + KEBAB.hide; if (v === me) { toast(`Smacznego! +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą`); if (vr.on) pulse(.4, 200); earn('kebaby'); } } if (isHost()) match.kb = [n + 1, -1, soon(KEBAB.next), match.kb[1]];
   } else if (k === 'G') {
     feed(`${nameOf(e[1])} zabrał(a) broń: ${nameOf(e[2])}`);
   } else if (k === 'W') {
     if (e[1] === me?.id) { revealT = t; sfx.play('reveal'); toast('Bystre oko: to są gracze!'); }
   } else if (k === 'O') {
-    const [, by, id, x, y, z] = e, v = locals.get(id); if ([x, y, z].every(Number.isFinite)) { sfx.play('splat', { x, y, z }); sfx.play('yuck', { x, y, z }); } if (locals.has(by)) locals.get(by).score++; if (by === me?.id) { toast('Prosto w strzelca!'); medal(); }
+    const [, by, id, x, y, z] = e, v = locals.get(id); if ([x, y, z].every(Number.isFinite)) { sfx.play('splat', { x, y, z }); sfx.play('yuck', { x, y, z }); } if (locals.has(by)) locals.get(by).score++; if (by === me?.id) { toast('Prosto w strzelca!'); earn('osrane'); }
     if (v && !v.dead && match.ph === 'play') { if (v === me) light(by, LIT); v.dirt = Math.min(99, v.dirt + 18); const hp = RULES.poop; v.hp = Math.max(0, v.hp - hp); if (v === me) { smear = 1; if (vr.on) pulse(.8, 200); toast(`Fuuuj! −${hp} zdrowia`); } if (v.hp <= 0) { v.dirt = 100; v.dead = true; v.back = Infinity; if (v === me) toast('Osrany po uszy! Oglądasz do końca rundy.'); feed(`${nameOf(id)} został(a) doszczętnie osrany(a)`); } }
   } else if (k === 'C') { const [, , x, y, z] = e; if ([x, y, z].every(Number.isFinite)) sfx.play('coo', { x, y, z }); }
 }
 // Im więcej gołębi na jednego strzelca, tym słabsze pojedyncze dziabnięcie; przy przewadze strzelców gołębie mają więcej żyć.
 const count = r => Math.max(1, byRole(r).length), damage = full => Math.max(4, Math.round(full / clamp(Math.sqrt(count('g') / count('s')), 1, 2)));
-// Złoty gołąb: nagroda za GOLD trafień kupą w strzelców (licznik w tej przeglądarce). Włącza ją gracz, widzą ją wszyscy; chmara też jest wtedy złota.
-const GOLD = 10; let poops = Math.max(0, +store.get('osrane') || 0), gold = store.get('zloty') === '1' && poops >= GOLD;
-function showGold() { const open = poops >= GOLD; for (const q of document.querySelectorAll('[data-gold]')) { q.disabled = !open; q.checked = gold; q.nextElementSibling.textContent = open ? 'Złoty gołąb (strzelcy łatwiej Cię poznają)' : `Złoty gołąb: osraj strzelców, ${poops} z ${GOLD}`; } }
-function wearGold() { if (me) me.gold = gold && me.role === 'g'; }
-for (const q of document.querySelectorAll('[data-gold]')) q.onchange = () => { gold = q.checked && poops >= GOLD; store.set('zloty', gold ? '1' : '0'); wearGold(); showGold(); };
-function medal() { if (poops >= GOLD) return; store.set('osrane', ++poops); showGold(); if (poops === GOLD) { toast('Osiągnięcie: złoty gołąb! Włączysz go w przerwie lub w menu'); sfx.play('reveal'); } else feed(`Złoty gołąb: ${poops} z ${GOLD}`); }
+// Wygląd postaci: skórki gołębia i czapki strzelca. Pozycja: [nazwa, za co, ile]. Liczniki są w tej przeglądarce, wybrany wygląd widzą wszyscy.
+const GEAR = { g: [['Zwykły'], ['Złoty', 'osrane', 10], ['Tęczowa platyna', 'osrane', 50]], s: [['Kaszkiet'], ['Fez', 'kebaby', 10], ['Uszanka', 'ustrzelone', 10], ['Głowa gołębia', 'ustrzelone', 50]] };
+const DEED = { osrane: ['osrań', 'Osraj strzelców'], kebaby: ['kebabów', 'Zjedz kebaby z budki'], ustrzelone: ['gołębi', 'Ustrzel gołębie-graczy'] }, tally = {}; for (const k in DEED) tally[k] = Math.max(0, Math.round(+store.get(k)) || 0);
+/* dawne numery platyny (3 i 4) wskazują teraz jedyną, tęczową (2) */
+const isOpen = (r, i) => { const q = GEAR[r][i]; return !!q && (!q[1] || tally[q[1]] >= q[2]); }, WORN = { g: 'skorka', s: 'czapka' }, worn = { g: Math.min(2, Math.round(+(store.get('skorka') ?? (store.get('zloty') === '1' ? 1 : 0))) || 0), s: Math.round(+store.get('czapka')) || 0 }; for (const r in worn) if (!isOpen(r, worn[r])) worn[r] = 0;
+let lookWho = 'g', lookAt = null; // co pokazuje zakładka: rola i oglądana pozycja (null = założona)
+function wearGear() { if (me) { me.gold = me.role === 'g' ? worn.g : 0; me.hat = me.role === 's' ? worn.s : 0; } }
+function putOn(r, i) { if (isOpen(r, i)) { worn[r] = i; store.set(WORN[r], i); wearGear(); } showGear(); }
+function showGear() {
+  for (const q of document.querySelectorAll('[data-gear]')) { const r = q.dataset.gear; q.replaceChildren(...GEAR[r].map(([name, k, n], i) => { const o = new Option(isOpen(r, i) ? name : `${name}: ${tally[k]} z ${n} ${DEED[k][0]}`, i); o.disabled = !isOpen(r, i); return o; })); q.value = worn[r]; }
+  for (const b of document.querySelectorAll('[data-who]')) b.setAttribute('aria-pressed', b.dataset.who === lookWho); const r = lookWho, at = lookAt ?? worn[r];
+  $('lookList').replaceChildren(...GEAR[r].map(([name, k, n], i) => { const b = document.createElement('button'), open = isOpen(r, i); b.textContent = name; b.setAttribute('aria-pressed', i === at); if (!open) { const s = document.createElement('small'); s.textContent = `${tally[k]} z ${n}`; b.append(s); b.className = 'shut'; } b.onclick = () => { lookAt = i; putOn(r, i); }; return b; }));
+  const [name, k, n] = GEAR[r][at]; $('lookInfo').textContent = isOpen(r, at) ? `Założone: ${name.toLowerCase()}` : `${DEED[k][1]}: ${tally[k]} z ${n}`;
+}
+for (const q of document.querySelectorAll('[data-gear]')) q.onchange = () => { lookAt = null; putOn(q.dataset.gear, +q.value); };
+for (const b of document.querySelectorAll('[data-who]')) b.onclick = () => { lookWho = b.dataset.who; lookAt = null; showGear(); };
+/** Kolejne osranie, kebab albo ustrzelony gołąb: odblokowuje wygląd albo pokazuje postęp. */
+function earn(k) {
+  store.set(k, ++tally[k]); showGear(); const all = Object.values(GEAR).flat().filter(q => q[1] === k), fresh = all.filter(q => q[2] === tally[k]), next = all.find(q => q[2] > tally[k]);
+  if (fresh.length) { toast(`Odblokowane: ${fresh[0][0] === 'Złoty' ? 'złoty gołąb' : fresh[0][0].toLowerCase()}! Wybierzesz w przerwie lub w menu`); sfx.play('reveal'); } else if (next) feed(`${next[0] === 'Złoty' ? 'Złoty gołąb' : next[0]}: ${tally[k]} z ${next[2]} ${DEED[k][0]}`);
+}
+const preview = new Preview(renderer); function drawLook(dt, t) { if (phase === 'menu' && !vr.on && !document.querySelector('[data-pane=look]').hidden) preview.draw($('lookView'), lookWho, lookAt ?? worn[lookWho], t, dt); }
 function feed(text) { const p = document.createElement('p'); p.textContent = text; $('feed').prepend(p); while ($('feed').children.length > 4) $('feed').lastChild.remove(); setTimeout(() => p.remove(), 7000); }
 let toastT = 0, toastText = ''; function toast(s) { toastText = s; toastT = 2.6; $('toast').textContent = s; $('toast').classList.add('on'); }
 
@@ -264,11 +285,11 @@ const n2 = v => Math.round(v * 100) / 100;
 // Ruch leci w każdym pakiecie, reszta (imię, zdrowie, broń…) tylko po zmianie i co pół sekundy na wypadek zgubionego pakietu.
 const packMove = (a, t) => slim({ i: a.id, p: [n2(a.x), n2(a.y), n2(a.z)], y: n3(a.role === 'g' ? a.face : a.yaw), q: n2(a.role === 'g' && a.ground ? 0 : a.pitch), l: n2(a.roll), m: a.mode, k: t - a.peckT < .35 ? 1 : 0, sp: Math.round(a.speed * 10) / 10 });
 const packShort = q => [q.i, ...q.p, q.y || 0, q.q || 0, q.l || 0, q.m || 0, q.k || 0, q.sp || 0], unShort = a => ({ i: a[0], p: [a[1], a[2], a[3]], y: a[4], q: a[5], l: a[6], m: a[7], k: a[8], sp: a[9] });
-const packRest = a => slim({ n: a.ai ? '' : a.name, r: a.role, h: a.hp, v: a.lives, s: a.score, d: a.dead ? 1 : 0, o: a.dirt, w: a.w, f: a.dark ? 1 : 0, c: a.cr ? 1 : 0, j: a.hid ? 1 : a.bus ? [Math.round(a.bus.x), Math.round(a.bus.z)] : 0, u: a.got?.length ? a.got.join(' ') : 0, g: a.gold ? 1 : 0 });
+const packRest = a => slim({ n: a.ai ? '' : a.name, r: a.role, h: a.hp, v: a.lives, s: a.score, d: a.dead ? 1 : 0, o: a.dirt, w: a.w, f: a.dark ? 1 : 0, c: a.cr ? 1 : 0, j: a.hid || a.keb ? 1 : a.bus ? [Math.round(a.bus.x), Math.round(a.bus.z)] : 0, u: a.got?.length ? a.got.join(' ') : 0, g: a.gold || 0, q: a.hat || 0 });
 let sendN = 0, sendKey = '', sendHot = 0;
 function send() {
   if (!net || !net.online) return; const keep = net.whole ? 2500 : 900; while (ring.length && performance.now() - ring[0].at > keep) ring.shift();
-  const t = now(), mine = match.ph === 'menu' ? [] : [...locals.values()], rest = mine.map(packRest), head = { w: pref, n: nick }; if (isHost()) head.m = { ph: match.ph, rd: match.rd, end: n3(match.end), win: match.win, as: match.as, rot: match.rot, ai: match.ai, bg: match.bg, bs: match.bs, wx: match.wx };
+  const t = now(), mine = match.ph === 'menu' ? [] : [...locals.values()], rest = mine.map(packRest), head = { w: pref, n: nick }; if (isHost()) head.m = { ph: match.ph, rd: match.rd, end: n3(match.end), win: match.win, why: match.why, kb: match.kb.map(n3), as: match.as, rot: match.rot, ai: match.ai, bg: match.bg, bs: match.bs, wx: match.wx };
   const key = JSON.stringify([head, rest]); if (key !== sendKey) { sendKey = key; sendHot = 3; } const full = net.whole || sendHot > 0 || sendN % 10 === 0; sendN++; sendHot--;
   const s = { t: n3(t), a: mine.map((a, i) => { const q = packMove(a, t); return full ? Object.assign(q, rest[i]) : packShort(q); }) }; if (ring.length) s.e = ring; if (full) Object.assign(s, head); else s.z = 1; net.send(s);
 }
@@ -279,14 +300,14 @@ function onState(from, s) {
   const full = !s.z; r.seen = performance.now(); if (full) { r.pref = s.w === 's' ? 's' : 'g'; r.name = str(s.n, 14); r.host = !!s.m; } // z: skrócony pakiet, tylko ruch
   if (r.host && !isHost()) {
     const o = T - performance.now() / 1000; offset = !synced || Math.abs(o - offset) > 1 ? o : Math.max(offset - .0003, o); synced = true; const m = s.m;
-    if (m) match = { ph: ['lobby', 'play', 'over'].includes(m.ph) ? m.ph : 'lobby', rd: num(m.rd), end: num(m.end), win: m.win === 'g' ? 'g' : m.win === 's' ? 's' : '', as: m.as && typeof m.as === 'object' ? m.as : {}, rot: !!m.rot, ai: !!m.ai, bg: botN(m.bg), bs: botN(m.bs), wx: Object.hasOwn(WEATHER, m.wx) ? m.wx : 'dzien' };
+    if (m) match = { ph: ['lobby', 'play', 'over'].includes(m.ph) ? m.ph : 'lobby', rd: num(m.rd), end: num(m.end), win: m.win === 'g' ? 'g' : m.win === 's' ? 's' : '', why: m.why === 'ai' ? 'ai' : '', kb: kbOf(m.kb), as: m.as && typeof m.as === 'object' ? m.as : {}, rot: !!m.rot, ai: !!m.ai, bg: botN(m.bg), bs: botN(m.bs), wx: Object.hasOwn(WEATHER, m.wx) ? m.wx : 'dzien' };
   }
   const late = clamp(now() - T, 0, .6); r.late = r.late === undefined ? late : Math.max(late, r.late * .985 + late * .015); // ile spóźniają się pakiety tego gracza
   const have = new Set(); stale();
   for (const raw of (Array.isArray(s.a) ? s.a : []).slice(0, 2 * MAXBOT + 1)) {
     const a = Array.isArray(raw) ? unShort(raw) : raw; if (!a || !Array.isArray(a.p)) continue; const id = a.i === from || String(a.i).startsWith('ai') ? str(a.i, 40) : from; have.add(id);
     let v = r.views.get(id); if (!v && !full) continue; if (!v) { v = makeActor(id, 'g'); v.remote = true; r.views.set(id, v); r.buf.set(id, []); }
-    if (full) Object.assign(v, { role: a.r === 's' ? 's' : 'g', gold: a.g === 1, name: str(a.n, 14) || botName(id), hp: num(a.h), lives: num(a.v), score: num(a.s), dirt: num(a.o), w: a.w === 1 || a.w === 2 ? a.w : 0, dark: !!a.f, dead: !!a.d, cr: !!a.c, eye: a.c ? 1.02 : EYE, hid: a.j === 1 ? {} : null, bus: Array.isArray(a.j) ? { x: num(a.j[0]), z: num(a.j[1]) } : null, got: typeof a.u === 'string' ? a.u.slice(0, 700).split(' ').slice(0, 16) : [] });
+    if (full) Object.assign(v, { role: a.r === 's' ? 's' : 'g', gold: a.g > 0 && a.g < GEAR.g.length ? Math.round(a.g) : 0, hat: a.q > 0 && a.q < GEAR.s.length ? Math.round(a.q) : 0, name: str(a.n, 14) || botName(id), hp: num(a.h), lives: num(a.v), score: num(a.s), dirt: num(a.o), w: a.w === 1 || a.w === 2 ? a.w : 0, dark: !!a.f, dead: !!a.d, cr: !!a.c, eye: a.c ? 1.02 : EYE, hid: a.j === 1 ? {} : null, bus: Array.isArray(a.j) ? { x: num(a.j[0]), z: num(a.j[1]) } : null, got: typeof a.u === 'string' ? a.u.slice(0, 700).split(' ').slice(0, 16) : [] });
     const b = r.buf.get(id), q = { t: T, x: num(a.p[0]), y: num(a.p[1]), z: num(a.p[2]), yaw: num(a.y), pitch: num(a.q), roll: num(a.l), mode: num(a.m), k: a.k ? 1 : 0, sp: num(a.sp) }; if (!b.length || T > b[b.length - 1].t) b.push(q); if (b.length > 24) b.shift();
   }
   for (const id of r.views.keys()) if (!have.has(id)) { r.views.delete(id); r.buf.delete(id); dropBody(id); }
@@ -311,7 +332,7 @@ function spawn(a) {
     else { const p = city.perches[Math.random() * city.perches.length | 0]; x = p.x; z = p.z; if (city.H(x, z) > 40) continue; }
     const d = Math.min(400, ...foes.map(f => Math.hypot(f.x - x, f.z - z))), s = a.role === 's' ? Math.random() : -Math.abs(d - 140); if (s > bs) { bs = s; best = [x, z]; }
   }
-  [a.x, a.z] = best || [0, 30]; a.y = city.H(a.x, a.z); a.vx = a.vy = a.vz = 0; a.ground = true; a.dead = false; a.safe = now() + 2; a.act = null; a.squat = false; a.fresh = true; a.skillAt ??= now() + SKILL[a.role].first; a.hideAt ??= now() + HIDE.first; a.cr = false; a.hid = a.bus = null; a.stam = 1; a.yaw = a.face = yawOf((foes[0]?.x ?? 0) - a.x, (foes[0]?.z ?? 0) - a.z); a.pitch = 0;
+  [a.x, a.z] = best || [0, 30]; a.y = city.H(a.x, a.z); a.vx = a.vy = a.vz = 0; a.ground = true; a.dead = false; a.safe = now() + 2; a.act = null; a.squat = false; a.fresh = true; a.skillAt ??= now() + SKILL[a.role].first; a.hideAt ??= now() + HIDE.first; a.cr = false; a.hid = a.bus = null; a.keb = 0; a.stam = 1; a.yaw = a.face = yawOf((foes[0]?.x ?? 0) - a.x, (foes[0]?.z ?? 0) - a.z); a.pitch = 0;
   if (a.role === 's') { const free = [0, 1, 2, 3].map(k => a.yaw + wrapAngle(k * Math.PI / 2 - a.yaw)).filter(y => city.ray({ x: a.x, y: a.y + EYE, z: a.z }, dirOf(y, 0), 40) > 25); if (free.length) a.yaw = a.face = free.sort((p, q) => Math.abs(p - a.yaw) - Math.abs(q - a.yaw))[0]; }
   if (a === me) { look.yaw = a.yaw; look.pitch = a.role === 'g' ? -.1 : .12; vr.yaw = a.yaw - vr.head; }
 }
@@ -319,12 +340,12 @@ function startRound() {
   const list = [{ id: net.id, w: pref }, ...[...remotes.values()].map(r => ({ id: r.id, w: r.pref }))].sort((a, b) => a.id < b.id ? -1 : 1), as = {};
   if (match.rot && match.rd > 0 && list.length > 1 && list.some(p => match.as[p.id] === 's') && list.some(p => match.as[p.id] === 'g')) { const roles = list.map(p => match.as[p.id] || p.w); list.forEach((p, i) => as[p.id] = roles[(i + 1) % roles.length]); }
   else list.forEach(p => as[p.id] = p.w);
-  match = { ...match, ph: 'play', rd: match.rd + 1, as, win: '', wx: wxPick === 'los' ? Object.keys(WEATHER).filter(k => k !== match.wx || !match.rd)[Math.random() * (match.rd ? 3 : 4) | 0] : wxPick, end: now() + RULES.round }; roundT = now(); enterRound(true);
+  match = { ...match, ph: 'play', rd: match.rd + 1, as, win: '', why: '', kb: [match.kb[0] + 1, -1, soon(KEBAB.first), -1], wx: wxPick === 'los' ? Object.keys(WEATHER).filter(k => k !== match.wx || !match.rd)[Math.random() * (match.rd ? 3 : 4) | 0] : wxPick, end: now() + RULES.round }; roundT = now(); enterRound(true);
 }
 let roundT = 0, overT = 0;
 function enterRound(hosting) {
-  round = match.rd; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
-  watch.reset(); seen = null; me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); wearGold(); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
+  round = match.rd; aloneT = 0; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
+  watch.reset(); seen = null; me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); wearGear(); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
   if (hosting) fillAI(true); for (const a of locals.values()) if (a !== me) spawn(a); spawn(me); if (me.role === 'g') me.lives = birdLives();
   setPhase('play'); feed(`Pogoda: ${(WEATHER[match.wx] || WEATHER.dzien).name.toLowerCase()}`); hint(); toast(role === 'g' ? 'Jesteś gołębiem. Dopadnij strzelca!' : 'Jesteś strzelcem. Znajdź fałszywego gołębia!');
 }
@@ -338,12 +359,34 @@ function fillAI(start) {
 }
 /** Przy przewadze strzelców gołębie mają więcej żyć. */
 function birdLives() { const c = r => Object.values(match.as).filter(q => q === r).length + wantBots(r), ns = c('s'), ng = c('g'); return RULES.lives + (ns > ng && ng ? Math.ceil(ns / ng) - 1 : 0); }
+// Budka z kebabem: gospodarz trzyma w stanie rundy kb = [numer, miejsce albo -1, kiedy się pojawi, poprzednie miejsce].
+const kebab = new Kebab(city, scene), soon = ([a, b]) => now() + a + Math.random() * (b - a); let ateN = 0;
+const kbOf = v => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite) ? v : [0, -1, 1e9, -1];
+function hostKebab(t) { const k = match.kb; if (k[1] < 0 && t > k[2]) { const i = kebab.pick(k[3], views()); if (i >= 0) match.kb = [k[0], i, t, k[3]]; } else if (k[1] >= 0 && t > k[2] + KEBAB.stay) { const s = kebab.sites[k[1]], M = eaters(views()); if (M.length && M.every(a => Math.hypot(a.x - s.x, a.z - s.z) > KEBAB.lost)) match.kb = [k[0] + 1, -1, t + 3, k[1]]; } }
+/** Strzelec je, gdy stoi przy ladzie i brakuje mu zdrowia. Liczy to właściciel postaci, więc działa też dla botów gospodarza. */
+function snack(a, dt) {
+  const k = match.kb, open = match.ph === 'play' && k[1] >= 0 && ateN !== k[0] && kebab.at(a); if (!open) { a.eat = 0; a.full = false; return; }
+  if (a.hp >= RULES.hp) { a.eat = 0; if (a === me && !a.full) toast('Masz pełne zdrowie, kebab poczeka'); a.full = true; return; }
+  a.eat = (a.eat || 0) + dt; if (a.eat >= KEBAB.time) { a.eat = 0; emit('K', a.id, k[0]); }
+}
+function drawKebab(dt, t) {
+  if (!playing()) { kebab.place(-1, t); sfx.music(null); kebab.stage(STALL, t); blobs.add(STALL.x, BASE_Y, STALL.z, 2.5, camera.position); return; }
+  const i = playing() && match.kb[0] !== ateN ? match.kb[1] : -1; if (kebab.place(i, t)) feed('Budka z kebabem jest na mapie'); kebab.draw(dt, t); const s = kebab.site; sfx.music(s && !paused ? s : null); if (s) blobs.add(s.x, BASE_Y, s.z, 2.5, camera.position);
+}
+const BASE_Y = .15, ALONE = 3; let aloneT = 0; // tyle sekund gra jeszcze trwa, gdy odpadł ostatni człowiek
+/** Drużyna, której zostało więcej z początkowych sił: strzelcom zdrowia, gołębiom żyć. Przy równych siłach strzelcy, tak jak na koniec czasu. */
+function ahead() {
+  const s = byRole('s'), g = byRole('g'), sum = (L, f) => L.reduce((n, a) => n + f(a), 0);
+  return sum(g, a => Math.max(0, a.lives)) / (g.length * birdLives()) > sum(s, a => a.dead ? 0 : a.hp) / (s.length * RULES.hp) + 1e-6 ? 'g' : 's';
+}
 function hostTick() {
   const t = now(); if (!wasHost) { wasHost = true; if (match.ph === 'play' && match.rd) { roundT = t; fillAI(false); } }
   if (match.ph === 'play') {
-    fillAI(false); for (const r of remotes.values()) if (!match.as[r.id]) match.as[r.id] = r.pref; if (t - roundT < 4) return;
+    fillAI(false); for (const r of remotes.values()) if (!match.as[r.id]) match.as[r.id] = r.pref; if (t - roundT < 4) return; hostKebab(t);
     const s = byRole('s'), g = byRole('g'); let win = ''; if (s.length && s.every(a => a.dead)) win = 'g'; else if (g.length && g.every(a => a.dead && a.lives <= 0)) win = 's'; else if (t > match.end || !s.length && !g.length) win = 's'; else if (!s.length) win = 'g'; else if (!g.length) win = 's';
-    if (win) { match = { ...match, ph: 'over', win, end: t + 14 }; }
+    const people = views().filter(a => !a.id.startsWith('ai-')); if (!people.length || !people.every(gone)) aloneT = 0; else aloneT ||= t;
+    let why = ''; if (!win && aloneT && t - aloneT > ALONE) { win = ahead(); why = 'ai'; }
+    if (win) { aloneT = 0; match = { ...match, ph: 'over', win, why, end: t + 14 }; }
   } else if (match.ph === 'over' && t > match.end) startRound();
 }
 
@@ -484,21 +527,21 @@ function crouch(a, t) {
 const hideText = t => { const n = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); return me.hid ? `Ukryty: ${Math.max(0, n)} s` : `Kucanie: ${n > 0 ? n + ' s' : vr.on ? 'gotowe, X' : touch.on ? 'gotowe' : 'gotowe, Ctrl'}`; };
 // Przystanek: wejście pod wiatę samo ukrywa strzelca na STOP.dur s, raz na STOP.gap s (wspólnie dla wszystkich wiat). Kto już tam stoi, musi wyjść i wejść ponownie.
 function busHide(a, t) {
-  const s = city.under(a.x, a.y + 1, a.z), came = s && a.at !== s; a.at = s; if (a.bus && (!s || t > a.bus.end)) { a.bus = null; if (a === me && !a.hid) toast('Gołębie znów widzą Cię na mapie'); }
+  const s = city.under(a.x, a.y + 1, a.z), came = s && a.at !== s; a.at = s; if (a.bus && (!s || t > a.bus.end)) { a.bus = null; if (a === me && !hideout(a)) toast('Gołębie znów widzą Cię na mapie'); }
   if (!came || match.ph !== 'play') return; const left = Math.ceil((a.busAt || 0) - t); if (left > 0) { if (a === me) toast(`Przystanek ukryje Cię znów za ${left} s`); return; }
   const an = Math.random() * 6.283, d = Math.sqrt(Math.random()) * STOP.off; a.bus = { x: a.x + Math.cos(an) * d, z: a.z + Math.sin(an) * d, end: t + STOP.dur }; a.busAt = t + STOP.gap; if (a === me) { toast(`Przystanek ukrywa Cię na ${STOP.dur} s`); sfx.play('reveal'); }
 }
 const busText = t => { const n = Math.ceil((me.bus ? me.bus.end : me.busAt || 0) - t); return me.bus ? `Pod wiatą: ukryty ${Math.max(0, n)} s` : `Przystanek: ${n > 0 ? n + ' s' : 'gotowy'}`; };
-/** Czy gołębie nie widzą znacznika strzelca: false, albo true (kucnął: nic nie widać), albo koło {x, z} (przystanek). */
-const hideout = a => a.dead ? false : a.hid ? true : a.bus || false;
+/** Czy gołębie nie widzą znacznika strzelca: false, albo true (kucnął albo zjadł kebaba: nic nie widać), albo koło {x, z} (przystanek). */
+const hideout = a => a.dead ? false : a.hid || a.keb ? true : a.bus || false;
 // Co o strzelcach wie bot-gołąb: ukrytego z daleka szuka w środku koła albo tam, gdzie widział go ostatnio.
 const seenBy = a => byRole('s').map(h => { const o = hideout(h); if (!o) h.last = { x: h.x, z: h.z }; const q = o === true ? h.last : o; return q && Math.hypot(h.x - a.x, h.z - a.z) > 15 ? { ...h, x: q.x, z: q.z, y: city.H(q.x, q.z) } : h; });
 function control(a, c, dt, t) {
   a.reload = Math.max(0, a.reload - dt);
-  if (a.dead) { a.speed = 0; a.cr = false; a.hid = a.bus = null; if (a.role === 'g' && a.lives > 0 && t > a.back) spawn(a); return; }
+  if (a.dead) { a.speed = 0; a.cr = false; a.hid = a.bus = null; a.keb = 0; if (a.role === 'g' && a.lives > 0 && t > a.back) spawn(a); return; }
   if (c.skill && match.ph === 'play') { if (t >= a.skillAt) { a.skillAt = t + SKILL[a.role].gap; if (a.role === 's') emit('W', a.id); else emit('R', a.id, a.x, a.y, a.z, Math.random() * 9999 | 0); } else if (a === me) toast(skillText(t)); }
   if (a.role === 's') {
-    if (c.tapC) crouch(a, t); stepHunter(a, c, dt, city); if (a.hid && (t > a.hid.end || !a.cr)) { a.hid = null; a.cr = false; if (a === me && !a.bus) toast('Gołębie znów widzą Cię na mapie'); } busHide(a, t);
+    if (c.tapC) crouch(a, t); stepHunter(a, c, dt, city); if (a.hid && (t > a.hid.end || !a.cr)) { a.hid = null; a.cr = false; if (a === me && !hideout(a)) toast('Gołębie znów widzą Cię na mapie'); } if (a.keb && t > a.keb) { a.keb = 0; if (a === me && !hideout(a)) toast('Gołębie znów widzą Cię na mapie'); } busHide(a, t); snack(a, dt);
     if (c.fire && a.reload <= 0 && match.ph === 'play') {
       let o, d; if (a === me) ({ o, d } = aimOf()); else { o = { x: a.x, y: a.y + eyeOf(a), z: a.z }; d = dirOf(a.yaw, a.pitch); }
       const W = gunOf(a.w, gunLvl(a)); a.reload = W.reload; if (a === me) { gunMuzzle = vr.on ? vrGun.muzzle : viewGun.muzzle; kick = W.kick; if (vr.on) pulse([.7, 1, .45][a.w], [50, 120, 30][a.w]); if (a.w !== 2) setTimeout(() => sfx.play('reload', me), 380); } emit('S', a.id, o.x, o.y, o.z, d.x, d.y, d.z, a.w, Math.random() * 9999 | 0, gunLvl(a));
@@ -588,6 +631,7 @@ function viewDesktop(dt, t) {
 const STAGE = { x: -22, z: 30, y: 4.4, yaw: -.785 }, SF = dirOf(STAGE.yaw, 0), stageAt = (d, s) => ({ x: STAGE.x + SF.x * d - SF.z * s, z: STAGE.z + SF.z * d + SF.x * s });
 const CAST = [[11, 1.5, 6, .8, 0], [17, -4, 2, -.8, 2]].map(([d, lo, hi, v, w], i) => ({ i, d, lo, hi, v, w, s: (lo + hi) / 2, next: .8 + i * .9, yaw: STAGE.yaw, pitch: 0, h: null })), FLOCK = 9, SLOT_G = SLOT_P + FLOCK, PERCH = { ...stageAt(43.3, -12), y: 0 };
 const LOOP = Array.from({ length: FLOCK }, (_, i) => ({ w: i * 2.1, v: 10 + i % 3 * 1.5, rd: 7 + i % 3 * 1.5, rs: 12 + i % 4 * 2, y: 8.2 + i % 5 * .8 })); // elipsy nad placem, prędkość jak w grze (m/s)
+const STALL = { ...stageAt(19, 5.6), yaw: STAGE.yaw + .2 }; // budka z kebabem w tle menu: tylko do oglądania, bez muzyki
 let coverT = 0, coverX = 0, coverY = 0;
 function menuCam(a, dt) { // środek kadru wypada tam, gdzie miasta nie zasłania panel
   if ((coverT -= dt) < 0) { coverT = .5; const q = $(phase === 'lobby' ? 'lobby' : 'menu'), r = q.getBoundingClientRect(); coverX = r.width < innerWidth * .9 ? r.width / innerWidth : 0; coverY = r.top > 40 ? 1 - r.top / innerHeight : 0; }
@@ -623,14 +667,14 @@ function drawBirds(dt, t) {
   let foe = null, fd = 1e9;
   for (const a of all) {
     const b = bodyFor(a), self = a === me;
-    if (a.role === 's') { const show = !self || !!seen; b.human.group.visible = show; if (show) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { if (a.gold) birds.gold[b.slot] = self ? 2 : 1; const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
+    if (a.role === 's') { const show = !self || !!seen; b.human.group.visible = show; if (show) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { if (a.gold) birds.gold[b.slot] = a.gold + (self ? OWN : 0); const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
     if (!a.dead) blobs.add(a.x, a.y, a.z, a.role === 's' ? .75 : .42, eye);
     const D = eye.distanceTo(V(a.x, a.y, a.z)), mate = a.role === 's' ? !asBird : asBird; b.label.visible = !self && a !== seen && !a.dead && mate; if (b.label.visible) { const s = Math.max(.8, D * .045); b.label.position.set(a.x, a.y + (a.role === 's' ? 2.1 : 1) + s * .3, a.z); b.label.scale.set(s * 2.4, s * .6, 1); }
     if (a.role === 's' && !a.dead && !hideout(a) && D < fd) { fd = D; foe = a; }
   }
   beacon.visible = !!(asBird && foe && foe !== seen && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = 0; if (asBird && playing()) for (const a of all) if (a.role === 's') { const q = hideout(a); if (q) foeHid = Math.max(foeHid, q === true ? 1 : 2); }
   corpses.forEach((c, i) => { const u = t - c.t; if (u > 9 || u < 0) return birds.hide(SLOT_C + i); const h = city.H(c.x, c.z, c.y); c.vy -= 11 * dt; c.y = Math.max(h, c.y + c.vy * dt); const down = c.y <= h; if (!down) c.spin += dt * 9; birds.set(SLOT_C + i, { x: c.x, y: c.y - (down ? .12 : 0), z: c.z, yaw: c.spin, pitch: down ? 0 : c.spin, roll: down ? 2.9 : c.spin * .7, mode: down ? 0 : 3, peck: 0 }, t, dt); });
-  drawCast(dt, t, eye); drawSilent(dt); drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); torchSpot(dt); drawEyes(t);
+  drawCast(dt, t, eye); drawSilent(dt); drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); drawKebab(dt, t); torchSpot(dt); drawEyes(t);
   blobs.end();
 }
 /** Pomija wszystko, czego z tej kamery nie widać: zasłonięte kwartały, drzewa i ptaki poza kadrem oraz to, co całkiem ginie we mgle. */
@@ -648,18 +692,20 @@ const mapImg = (() => { const c = document.createElement('canvas'), S = 2; c.wid
 const mg = $('map').getContext('2d'); let hudT = 0;
 const clock = s => { s = Math.max(0, Math.ceil(s)); return `${s / 60 | 0}:${String(s % 60).padStart(2, '0')}`; };
 const roman = a => a.role === 'g' ? `życia ${Math.max(0, a.lives)}` : `zdrowie ${Math.max(0, a.hp)}`;
-function overText() { const won = match.win === me?.role; return [won ? 'Wygrana!' : 'Przegrana!', match.win === 'g' ? byRole('s').some(a => a.dirt >= 100) ? 'Gołębie osrały strzelców.' : 'Gołębie zadziobały strzelców.' : byRole('g').every(a => a.lives <= 0) ? 'Wszystkie gołębie zestrzelone.' : 'Strzelcy przetrwali do końca czasu.']; }
+function overText() { const won = match.win === me?.role; return [won ? 'Wygrana!' : 'Przegrana!', match.why === 'ai' ? `Zostały same boty, a przewagę ${match.win === 'g' ? 'miały gołębie' : 'mieli strzelcy'}.` : match.win === 'g' ? byRole('s').some(a => a.dirt >= 100) ? 'Gołębie osrały strzelców.' : 'Gołębie zadziobały strzelców.' : byRole('g').every(a => a.lives <= 0) ? 'Wszystkie gołębie zestrzelone.' : 'Strzelcy przetrwali do końca czasu.']; }
+const lines = new Map(), T$ = id => { let q = lines.get(id); if (!q) { let was = null; const e = $(id); lines.set(id, q = { set textContent(v) { if (v !== was) e.textContent = was = v; } }); } return q; }; // napis zmieniamy tylko wtedy, gdy jest inny, bo każda zmiana to nowy układ strony
 function hud(dt, t) {
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on'); hurt = Math.max(0, hurt - dt * 1.6); $('hurt').style.opacity = hurt; if ((hudT -= dt) > 0) return; hudT = .1; if (!playing() || !me) return;
-  const left = match.ph === 'play' ? clock(match.end - t) : 'Koniec'; $('time').textContent = left; const g = me.role === 'g';
-  $('bar').style.width = (g ? me.stam * 100 : me.hp) + '%'; $('barName').textContent = g ? 'Siły na sprint' : `Zdrowie ${Math.max(0, me.hp)}`; $('lives').textContent = g ? 'Życia: ' + Math.max(0, me.lives) : `${WEAPONS[me.w].name}${me.w === 2 && gunLvl(me) ? ` ×${gunOf(2, gunLvl(me)).pellets}` : ''}: ${me.reload > 0 ? 'ładowanie' : 'gotowa'}`; $('score').textContent = g ? `${t - me.dropT < RULES.dropGap ? 'Kupa: zbiera się' : 'Kupa: gotowa'} · Punkty: ${me.score}` : `Trafieni gracze: ${me.score}`;
-  $('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t) + '\n' + busText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); q.classList.toggle('wait', !me.hid && h > 0); } } $('dist').textContent = me.dead ? '' : g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? foeHid > 1 ? 'Strzelec na przystanku, szukaj w kole na mapie' : 'Strzelec zniknął z mapy' : !g && me.hid ? `${hideText(t)}, wstanie Cię odkryje` : !g && me.bus ? `${busText(t)}, gołębie widzą tylko koło` : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
+  const left = match.ph === 'play' ? clock(match.end - t) : 'Koniec'; T$('time').textContent = left; const g = me.role === 'g';
+  $('bar').style.width = (g ? me.stam * 100 : me.hp) + '%'; T$('barName').textContent = g ? 'Siły na sprint' : `Zdrowie ${Math.max(0, me.hp)}`; T$('lives').textContent = g ? 'Życia: ' + Math.max(0, me.lives) : `${WEAPONS[me.w].name}${me.w === 2 && gunLvl(me) ? ` ×${gunOf(2, gunLvl(me)).pellets}` : ''}: ${me.reload > 0 ? 'ładowanie' : 'gotowa'}`; T$('score').textContent = g ? `${t - me.dropT < RULES.dropGap ? 'Kupa: zbiera się' : 'Kupa: gotowa'} · Punkty: ${me.score}` : `Trafieni gracze: ${me.score}`;
+  T$('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t) + '\n' + busText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); q.classList.toggle('wait', !me.hid && h > 0); } } T$('dist').textContent = me.dead ? '' : me.eat > 0 ? `Jesz kebaba: ${Math.max(.1, KEBAB.time - me.eat).toFixed(1).replace('.', ',')} s` : g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? foeHid > 1 ? 'Strzelec na przystanku, szukaj w kole na mapie' : 'Strzelec zniknął z mapy' : !g && me.hid ? `${hideText(t)}${me.keb ? '' : ', wstanie Cię odkryje'}` : !g && me.keb ? `Po kebabie: poza mapą jeszcze ${Math.max(0, Math.ceil(me.keb - t))} s` : !g && me.bus ? `${busText(t)}, gołębie widzą tylko koło` : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
   if (match.ph === 'over') { const [a, b] = overText(); $('overTitle').textContent = a; $('overText').textContent = b; $('overNext').textContent = `Następna runda za ${Math.max(0, Math.ceil(match.end - t))} s`; } $('over').hidden = match.ph !== 'over'; if (!$('board').hidden || match.ph === 'over') table($('board')), table($('overTable'));
   hudWatch(t); const w = seen || me, all = gone(me);
   mg.save(); mg.clearRect(0, 0, 170, 170); mg.beginPath(); mg.arc(85, 85, 83, 0, 7); mg.clip(); mg.fillStyle = '#8d9a63'; mg.fillRect(0, 0, 170, 170); const Z = .62; mg.translate(85, 85); mg.drawImage(mapImg, (-LIMIT - w.x) * Z, (-LIMIT - w.z) * Z, LIMIT * 2 * Z, LIMIT * 2 * Z);
   if (g) for (const a of byRole('s')) { const q = hideout(a); if (!q || q === true) continue; let x = (q.x - w.x) * Z, y = (q.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 72) { x *= 72 / l; y *= 72 / l; } mg.fillStyle = 'rgba(230,58,30,.38)'; mg.strokeStyle = '#e63a1e'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, STOP.r * Z, 0, 7); mg.fill(); mg.stroke(); }
   for (const a of views()) { if (a === w || a.dead || !all && (g ? a.role === 's' && hideout(a) : a.role === 'g' && !seeing() && !litNow(a))) continue; let x = (a.x - w.x) * Z, y = (a.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 76) { x *= 76 / l; y *= 76 / l; } mg.fillStyle = a.role === 's' ? '#e63a1e' : '#1f6fb0'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, 5, 0, 7); mg.fill(); mg.stroke(); }
   if (!g && !me.dead) for (const a of lootNow) { let x = (a.x - w.x) * Z, y = (a.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 74) { x *= 74 / l; y *= 74 / l; } mg.fillStyle = '#ffd23c'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.fillRect(x - 5, y - 5, 10, 10); mg.strokeRect(x - 5, y - 5, 10, 10); }
+  if (kebab.site) { let x = (kebab.site.x - w.x) * Z, y = (kebab.site.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 71) { x *= 71 / l; y *= 71 / l; } mg.fillStyle = '#ff8a1f'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.roundRect(x - 9, y - 9, 18, 18, 5); mg.fill(); mg.stroke(); mg.fillStyle = '#fff'; mg.font = '700 14px Rubik, Arial'; mg.textAlign = 'center'; mg.textBaseline = 'middle'; mg.fillText('K', x, y + 1); }
   mg.rotate(-viewYaw()); mg.fillStyle = '#fff'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.beginPath(); mg.moveTo(0, -9); mg.lineTo(6, 7); mg.lineTo(0, 3); mg.lineTo(-6, 7); mg.closePath(); mg.fill(); mg.stroke(); mg.restore();
   if (vr.on) vrPanel(left);
 }
@@ -697,9 +743,22 @@ function showCrew() {
   const c = crewOf(); for (const b of document.querySelectorAll('[data-bot]')) { const k = b.dataset.bot, low = phase === 'menu' && k !== 'b' + pref ? 1 : 0; b.querySelector('output').textContent = c[k]; const [less, more] = b.querySelectorAll('button'); less.disabled = c[k] <= low; more.disabled = c[k] >= MAXBOT; }
   $('pauseBots').hidden = !net || !isHost();
 }
+// Akcje specjalne: [nazwa, kto, klawisz na PC, na telefonie, w goglach, opis]. Liczby są z ustawień gry, więc opis zawsze się zgadza.
+const MOVES = [
+  ['Bystre oko', 'strzelec', 'R', 'Oko', 'prawa gałka', `Przez ${SKILL.s.dur} s widzisz, które gołębie to gracze. Potem czekasz, aż minie ${SKILL.s.gap} s od użycia.`],
+  ['Kucanie', 'strzelec', 'Ctrl lub C', 'Kucnij', 'X', `Znikasz z mapy gołębi na ${HIDE.dur} s, raz na ${HIDE.gap} s. Wstanie lub skok od razu Cię odkrywa.`],
+  ['Przystanek', 'strzelec', '', '', '', `Wejdź pod wiatę, a na ${STOP.dur} s gołębie zobaczą na mapie tylko koło, w którym możesz być. Działa raz na ${STOP.gap} s. Wiaty to niebieskie ikony na mapie.`],
+  ['Kebab', 'strzelec', '', '', '', `Stań przy ladzie na ${String(KEBAB.time).replace('.', ',')} s: +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą gołębi. Przy pełnym zdrowiu kebab poczeka. Budkę pokazuje „K” na mapie, a następna stanie w innym miejscu.`],
+  ['Chmara', 'gołąb', 'R', 'Chmara', 'prawa gałka', `Przywołujesz ${SWARM} podobne gołębie na ${SKILL.g.dur} s, żeby zmylić strzelca. Potem czekasz, aż minie ${SKILL.g.gap} s od użycia.`],
+  ['Udawanie bota', 'gołąb', 'F', 'Udawaj', 'X', 'Lecisz sam z najbliższym stadem, jak zwykły gołąb. Każdy ruch przerywa udawanie.']];
+function showMove(n) {
+  const [name, who, pc, tel, xr, text] = MOVES[n], b = document.createElement('b'), key = !pc ? 'działa samo' : coarse ? `przycisk „${tel}”` : `klawisz ${pc}, gogle: ${xr}`; b.textContent = `${name}: ${who}, ${key}`; $('moveText').replaceChildren(b, text);
+  $('moveList').replaceChildren(...MOVES.map(([t], i) => { const q = document.createElement('button'); q.textContent = t; q.setAttribute('aria-pressed', i === n); q.onclick = () => { showMove(i); $('moveList').children[i].focus(); }; return q; }));
+}
+showMove(0);
 for (const b of document.querySelectorAll('[data-tab]')) b.onclick = () => { for (const q of document.querySelectorAll('[data-tab]')) q.setAttribute('aria-selected', q === b); for (const q of document.querySelectorAll('[data-pane]')) q.hidden = q.dataset.pane !== b.dataset.tab; };
 document.querySelectorAll('[data-bot]').forEach(b => b.querySelectorAll('button').forEach((q, i) => q.onclick = () => { const c = crewOf(), k = b.dataset.bot; c[k] = botN(c[k] + (i ? 1 : -1)); if (c === crew) store.set(k, c[k]); if (c === match && net instanceof Solo) { crew[k] = c[k]; } showCrew(); }));
-function setPref(r) { pref = r; if (phase === 'menu') { const k = r === 'g' ? 'bs' : 'bg'; crew[k] = Math.max(1, crew[k]); showCrew(); } document.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pick === r)); }
+function setPref(r) { pref = r; lookWho = r; lookAt = null; showGear(); if (phase === 'menu') { const k = r === 'g' ? 'bs' : 'bg'; crew[k] = Math.max(1, crew[k]); showCrew(); } document.querySelectorAll('[data-pick]').forEach(b => b.setAttribute('aria-pressed', b.dataset.pick === r)); }
 document.querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { setPref(b.dataset.pick); store.set('role', pref); if (me && playing()) toast('Nowa rola od następnej rundy'); });
 function quit(msg = '') { net?.close(); net = null; me = null; wasHost = false; synced = false; offset = 0; for (const id of [...bodies.keys()]) dropBody(id); locals.clear(); remotes.clear(); brains.clear(); stale(); bots.dead.clear(); for (const d of drops) d.on = d.m.visible = false; smear = 0; revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; match = fresh(); round = -1; ring = []; setPhase('menu'); say(msg); }
 $('solo').onclick = () => { takeForm(); net = new Solo(); match = { ...fresh(), rot: false, ...crew }; startRound(); lock(); };
@@ -735,7 +794,7 @@ function step(dt) {
   interpolate(dt); seen = playing() ? watch.tick(me, views(), hop, t) : null; hop = 0; const c = vr.on ? readVR(dt) : readDesktop(dt);
   if (vr.on && match.ph === 'lobby' && isHost() && c.start) startRound();
   if (me && playing()) {
-    if (vr.on) roomscale(); const world = { t, city, foes: null, sight: weather.now.sight, hidden: id => !!swarmOf(id) };
+    if (vr.on) roomscale(); const world = { t, city, foes: null, sight: weather.now.sight, hidden: id => !!swarmOf(id), kebab: match.kb[1] >= 0 && kebab.site ? kebab.site.front : null };
     for (const [id, a] of [...locals]) { if (a.ai) { world.foes = a.role === 's' ? byRole('g') : seenBy(a); const q = a.dead ? brains.get(id).c : brains.get(id).think(a, world, dt); control(a, q, dt, t); if (a.role === 'g' && a.lives <= 0 && a.dead) a.y = -50; } else control(a, c, dt, t); }
     stepPellets(dt);
   }
@@ -752,7 +811,7 @@ function draw(T) {
   const wing = seen || me; if (wing && wing.role === 'g' && !wing.dead && wing.mode === 2 && playing() && t - (wing.flapS || 0) > .25) { wing.flapS = t; sfx.play('flap', wing); } if (t - cooT > 2.5) { cooT = t; const b = botPos.find((b, i) => b.live && Math.hypot(b.x - e.x, b.z - e.z) < 30 && Math.random() < .2); if (b) sfx.play('coo', b); const f = botPos.find(q => q.live && q.y > city.H(q.x, q.z) + 4 && Math.hypot(q.x - e.x, q.z - e.z) < 60 && Math.random() < .3); if (f) launch(f, 0, 0, 0, null); } dropMark(); drawRush(dt); smearMat.opacity = Math.min(1, smear * 1.4); smearM.visible = smear > 0 && me?.role === 's' && playing() && !seen; smear = Math.max(0, smear - dt / 7);
   if (match.ph === 'over') { if (!overAt) overAt = t; else if (!replayed && t - overAt > 2) { replayed = true; if (!vr.on && replay.start()) { const [g, s] = replay.names(); $('repG').textContent = g || 'Gołąb'; $('repS').textContent = s || 'Strzelec'; } } } else { overAt = 0; replayed = false; }
   if (replay.on && (vr.on || !playing())) replay.stop();
-  if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); cull(camera); renderer.render(scene, camera); }
+  if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); cull(camera); drawLook(dt, t); renderer.render(scene, camera); }
   $('app').toggleAttribute('data-replay', !!replay.on);
   if (!vr.on && !replay.on && !document.hidden) quality.tick(raw, match.ph !== 'play' || paused); else quality.pause(); showFps(n);
 }
@@ -772,7 +831,7 @@ async function warm() {
     const maps = new Set(); scene.traverse(o => { for (const m of [o.material].flat()) if (m) for (const v of [...Object.values(m), ...Object.values(m.uniforms || {}).map(u => u?.value)]) if (v?.isTexture && !v.isRenderTargetTexture && v.image) maps.add(v); });
     for (const t of maps) renderer.initTexture(t); tick(); await pause(20);
     for (const q of all) { state(...q, showAll); tick(); await pause(20); }
-    calibrate(); tick();
+    sfx.compose(); await sfx.bake(); preview.warm(); calibrate(); tick();
   } finally { scene.remove(men); tick(); loading(1); }
 }
 /** Odstęp między odświeżeniami ekranu w ms, mierzony, zanim gra zacznie rysować. */
@@ -792,10 +851,10 @@ function showAll() {
   finally { renderer.setScissorTest(false); renderer.setViewport(0, 0, size.x, size.y); for (const [o, v, f, c, g] of was) { o.visible = v; o.frustumCulled = f; if (c >= 0) o.count = c; if (g >= 0) o.geometry.drawRange.count = g; } }
   renderer.render(scene, camera);
 }
-let cooT = 0; showGold(); setPhase('menu'); loading(0); const ready = warm();
+let cooT = 0; showGear(); setPhase('menu'); loading(0); const ready = warm();
 document.addEventListener('visibilitychange', () => { last = performance.now(); quality.pause(); });
 // W ukrytej karcie przeglądarka nie rysuje klatek. Gra online liczy się wtedy dalej w rytmie osobnego zegara, więc boty gospodarza i ruch graczy nie stają u innych.
 let beat = 0; const behind = () => { const n = performance.now(); if (!document.hidden || !net?.online || vr.on) { beat = n; return; } let left = Math.min(1, (n - beat) / 1000); beat = n; for (; left > .001; left -= .05) step(Math.min(.05, left)); last = n; };
 try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = behind; w.onerror = () => setInterval(behind, 50); } catch { setInterval(behind, 50); }
 // uchwyt do testów
-window.__gra = { ready, watch, get seen() { return seen; }, set hop(v) { hop = v; }, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };
+window.__gra = { ready, earn, tally, worn, preview, kebab, KEBAB, watch, get seen() { return seen; }, set hop(v) { hop = v; }, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

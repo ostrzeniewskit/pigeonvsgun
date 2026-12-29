@@ -143,6 +143,7 @@ export class HunterAI {
       c.fwd = D < 8 ? -1 : 0; c.side = Math.sin(t * .9) * .5; if (Math.abs(wrapAngle(c.yaw - ty)) < .02 && Math.abs(c.pitch - tp) < .025) { this.hold = (this.hold || 0) + dt; if (this.hold > .3) { c.fire = true; if (a.reload <= 0) this.hold = -.25; } } return c;
     }
     this.hold = 0; if (!this.goal || Math.hypot(this.goal.x - a.x, this.goal.z - a.z) < 1.5 || t > this.goal.until) {
+      if (W.kebab && a.hp <= 50 && t > (this.snackT || 0) && !(this.goal?.eat && this.wait)) { const q = W.kebab, L = Math.hypot(q.x - a.x, q.z - a.z), d = { x: (q.x - a.x) / (L || 1), y: 0, z: (q.z - a.z) / (L || 1) }; if (L < 70 && city.ray({ x: a.x, y: a.y + 1, z: a.z }, d, L) >= L - .6) { this.snackT = t + 20; this.wait = 0; this.goal = { x: q.x, z: q.z, until: t + 15, eat: true }; return c; } }
       if (this.goal && !this.wait) this.wait = t + 2 + Math.random() * 5;
       if (!this.wait || t > this.wait) { this.wait = 0; const i = Math.round(a.x / PITCH - .5), j = Math.round(a.z / PITCH - .5), o = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.random() * 4 | 0]; this.goal = { x: (clamp(i + o[0], -3, 2) + .5) * PITCH + 4.4, z: (clamp(j + o[1], -3, 2) + .5) * PITCH + 4.4, until: t + 25 }; }
     }

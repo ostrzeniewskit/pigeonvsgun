@@ -14,7 +14,7 @@ const BEST = [{}, { pellets: 3, spread: .03, range: 220, kick: .75 }, { pellets:
 export const gunOf = (w, lvl = 0) => w === 2 ? BEST[lvl === 1 || lvl === 2 ? lvl : 0] : WEAPONS[w] || WEAPONS[0];
 export const gunLvl = a => Math.min(2, a.got?.length || 0);
 // Umiejętności: gołąb przyzywa chmarę, strzelec na chwilę widzi graczy. first = kiedy gotowa po starcie rundy.
-export const SKILL = { g: { name: 'Chmara', gap: 45, first: 12, dur: 12 }, s: { name: 'Bystre oko', gap: 45, first: 20, dur: 4 } };
+export const SKILL = { g: { name: 'Chmara', gap: 45, first: 12, dur: 12 }, s: { name: 'Bystre oko', gap: 45, first: 20, dur: 10 } };
 export const EYE = 1.62, EYE_LOW = 1.02;
 // Kucnięcie: strzelec na dur sekund całkiem znika gołębiom z mapy. Przystanek: na krótko widzą tylko koło o promieniu r, w którym gdzieś stoi (środek najwyżej off od niego).
 export const HIDE = { dur: 10, gap: 60, first: 10, speed: 2.2 }, STOP = { dur: 5, gap: 60, r: 40, off: 30 };

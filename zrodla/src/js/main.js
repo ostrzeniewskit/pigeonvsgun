@@ -1,5 +1,6 @@
 // Gołąb kontra wiatrówka: pętla gry, sterowanie, zasady rundy.
 import * as THREE from 'three';
+import { Watch, gone } from './watch.js';
 import { City, skyTexture, LIMIT, PITCH, BLOCK, HALF_N } from './city.js';
 import { Bots, PigeonRenderer, SIZE, wingGeometry, mirrored } from './pigeons.js';
 import { Human, crowd, armory, repeater } from './human.js';
@@ -323,7 +324,7 @@ function startRound() {
 let roundT = 0, overT = 0;
 function enterRound(hosting) {
   round = match.rd; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
-  me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); wearGold(); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
+  watch.reset(); seen = null; me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); wearGold(); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
   if (hosting) fillAI(true); for (const a of locals.values()) if (a !== me) spawn(a); spawn(me); if (me.role === 'g') me.lives = birdLives();
   setPhase('play'); feed(`Pogoda: ${(WEATHER[match.wx] || WEATHER.dzien).name.toLowerCase()}`); hint(); toast(role === 'g' ? 'Jesteś gołębiem. Dopadnij strzelca!' : 'Jesteś strzelcem. Znajdź fałszywego gołębia!');
 }
@@ -355,6 +356,7 @@ addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT') { if (e.key === 'Enter' && e.target.id === 'code') $('join').click(); return; }
   if (!playing()) return; if (e.code === 'Escape' && !locked()) return setPause(!paused); if (e.code === 'Tab') { $('board').hidden = false; } if (paused) return;
   if (replay.on && /^(Space|Enter)$/.test(e.code)) { replay.stop(); return; }
+  if (!e.repeat && me?.dead) { if (/^(KeyD|Space)$/.test(e.code)) hop = 1; if (e.code === 'KeyA') hop = -1; }
   if (!e.repeat) { if (e.code === 'KeyT' || e.code === 'KeyF') torch(); if (e.code === 'Space') tapJ = true; if (/^(ControlLeft|ControlRight|KeyC)$/.test(e.code) && me?.role === 's') tapC = true; if (e.code === 'KeyF') tapF = true; if (e.code === 'KeyE') tapE = true; if (e.code === 'KeyQ') tapQ = true; if (e.code === 'KeyR') tapR = true; if (e.code === 'Digit1') tapW = 0; if (e.code === 'Digit2') tapW = 1; if (e.code === 'Digit3') tapW = 2; if (e.code === 'KeyM') { muted = !muted; sfx.mute(muted); } } keys.add(e.code); if (/^(Space|Tab|Arrow|Key|Control|Alt)/.test(e.code) && !e.metaKey) e.preventDefault();
 });
 // Ctrl+W zamyka kartę i nie da się tego zablokować: jeśli Ctrl był przed chwilą wciśnięty w grze, przeglądarka najpierw zapyta.
@@ -366,11 +368,11 @@ let everLocked = false, edge = 0;
 function lockFailed() { if (locked() || noLock || touch.on) return; if (everLocked) return void setTimeout(() => { if (!locked() && playing() && !paused) setPause(true); }, 100); noLock = true; toast('Ruszaj myszą; krawędź ekranu obraca dalej'); }
 document.addEventListener('pointerlockchange', () => { if (locked()) everLocked = true; if (!locked() && playing() && !vr.on && !noLock) setPause(true); });
 document.addEventListener('pointerlockerror', lockFailed);
-renderer.domElement.addEventListener('mousedown', e => { sfx.unlock(); if (touch.on || !playing()) return; if (!locked() && !noLock) { setPause(false); return; } if (e.button === 0) { mouseL = clickL = true; } if (e.button === 2) mouseR = tapQ = true; });
+renderer.domElement.addEventListener('mousedown', e => { sfx.unlock(); if (touch.on || !playing()) return; if (!locked() && !noLock) { setPause(false); return; } if (me?.dead) { if (!paused && (e.button === 0 || e.button === 2)) hop = e.button ? -1 : 1; return; } if (e.button === 0) { mouseL = clickL = true; } if (e.button === 2) mouseR = tapQ = true; });
 addEventListener('mouseup', e => { if (e.button === 0) mouseL = false; if (e.button === 2) mouseR = false; });
 addEventListener('contextmenu', e => { if (e.target === renderer.domElement) e.preventDefault(); });
 addEventListener('mousemove', e => { if (touch.on || !playing() || paused || !(locked() || noLock)) return; edge = noLock ? Math.sign(e.clientX / innerWidth - .5) * Math.max(0, Math.abs(e.clientX / innerWidth - .5) - .36) * 14 : 0; const k = .0021 * sens * (camera.fov / 72) * (noLock ? 1.8 : 1), dx = clamp(e.movementX, -300, 300), dy = clamp(e.movementY, -300, 300); look.yaw -= dx * k; look.pitch = clamp(look.pitch - dy * k, -1.45, 1.45); });
-addEventListener('wheel', e => { if (playing() && !paused && me?.role === 's') { const n = performance.now(); if (n - (swap.t || 0) > 250) { swap.t = n; tapW = nextW(); } } else if (playing()) camD = clamp(camD + e.deltaY * .003, 1.8, 7); }, { passive: true });
+addEventListener('wheel', e => { if (playing() && !paused && me?.role === 's' && !me.dead) { const n = performance.now(); if (n - (swap.t || 0) > 250) { swap.t = n; tapW = nextW(); } } else if (playing()) camD = clamp(camD + e.deltaY * .003, 1.8, 7); }, { passive: true });
 function setPause(p) { if (!playing()) p = false; if (me) me.squat = false; paused = p; $('pause').hidden = !p; showCrew(); keys.clear(); mouseL = mouseR = false; touch.reset(); if (p) document.exitPointerLock?.(); else lock(); }
 
 /* ---------- telefon: lewy kciuk = ruch, prawy = rozglądanie, przyciski = akcje ---------- */
@@ -388,11 +390,14 @@ pad.addEventListener('pointermove', e => {
   touch.x = Math.abs(dx) < .12 ? 0 : dx; touch.y = Math.abs(dy) < .12 ? 0 : -dy; touch.run = l > 1.25; nib.style.transform = `translate(${dx * STICK}px,${dy * STICK}px)`; $('stick').classList.toggle('run', touch.run);
 });
 const lift = e => { const p = touch.ptr.get(e.pointerId); if (!p) return; touch.ptr.delete(e.pointerId); if (p.left) { touch.x = touch.y = 0; touch.run = false; $('stick').hidden = true; } }; for (const n of ['pointerup', 'pointercancel']) pad.addEventListener(n, lift);
-const TOUCH_KEYS = { s: [['fire', 'Strzał'], ['aim', 'Celuj'], ['jump', 'Skok'], ['swap', 'Broń'], ['skill', 'Oko'], ['crouch', 'Kucnij'], ['torch', 'Latarka']], g: [['fire', 'Dziób'], ['up', 'W górę'], ['drop', 'Kupa'], ['act', 'Udawaj'], ['skill', 'Chmara']] };
+const TOUCH_KEYS = { s: [['fire', 'Strzał'], ['aim', 'Celuj'], ['jump', 'Skok'], ['swap', 'Broń'], ['skill', 'Oko'], ['crouch', 'Kucnij'], ['torch', 'Latarka']], g: [['fire', 'Dziób'], ['up', 'W górę'], ['drop', 'Kupa'], ['act', 'Udawaj'], ['skill', 'Chmara']], w: [['next', '▶', 'Następny gracz'], ['prev', '◀', 'Poprzedni gracz']] };
+let keySet = '';
+const keySetOf = () => me.dead ? watch.targets(me, views()).length ? 'w' : '' : me.role;
 function touchKeys() {
-  $('keys').replaceChildren(...TOUCH_KEYS[me.role].filter(([k]) => k !== 'torch' || WEATHER[match.wx]?.torch).map(([k, text]) => {
-    const b = document.createElement('button'); b.textContent = text; b.dataset.k = k; let p = null;
-    b.onpointerdown = e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { } if (paused) return; p = { x: e.clientX, y: e.clientY }; if (k !== 'aim') b.classList.add('on'); if (k === 'fire') touch.fire = clickL = true; else if (k === 'up' || k === 'jump') touch.up = tapJ = true; else if (k === 'aim') { touch.aim = !touch.aim; b.classList.toggle('on', touch.aim); } else if (k === 'swap') tapW = nextW(); else if (k === 'drop') tapQ = touch.drop = true; else if (k === 'act') tapF = true; else if (k === 'crouch') tapC = true; else if (k === 'torch') torch(); else tapR = true; };
+  keySet = keySetOf(); touch.up = touch.fire = touch.aim = touch.drop = false; // zniknięty przycisk nie zgłosi puszczenia palca
+  $('keys').replaceChildren(...(TOUCH_KEYS[keySet] || []).filter(([k]) => k !== 'torch' || WEATHER[match.wx]?.torch).map(([k, text, name]) => {
+    const b = document.createElement('button'); b.textContent = text; if (name) b.setAttribute('aria-label', name); b.dataset.k = k; let p = null;
+    b.onpointerdown = e => { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch { } if (paused) return; p = { x: e.clientX, y: e.clientY }; if (k !== 'aim') b.classList.add('on'); if (k === 'next' || k === 'prev') hop = k === 'next' ? 1 : -1; else if (k === 'fire') touch.fire = clickL = true; else if (k === 'up' || k === 'jump') touch.up = tapJ = true; else if (k === 'aim') { touch.aim = !touch.aim; b.classList.toggle('on', touch.aim); } else if (k === 'swap') tapW = nextW(); else if (k === 'drop') tapQ = touch.drop = true; else if (k === 'act') tapF = true; else if (k === 'crouch') tapC = true; else if (k === 'torch') torch(); else tapR = true; };
     b.onpointermove = e => { if (p && (k === 'fire' || k === 'drop' || k === 'jump')) swipe(p, e); }; // palec na spuście może też celować
     b.onpointerup = b.onpointercancel = () => { p = null; if (k !== 'aim') b.classList.remove('on'); if (k === 'fire') touch.fire = false; if (k === 'drop') touch.drop = false; if (k === 'up' || k === 'jump') touch.up = false; }; b.oncontextmenu = e => e.preventDefault(); return b;
   }));
@@ -443,7 +448,7 @@ function readVR(dt) {
   const c = mine; Object.assign(c, ctl()); const L = grips.find(g => g.userData.src?.handedness === 'left'), R = grips.find(g => g.userData.src?.handedness === 'right') || grips.find(g => g.userData.src && g !== L); vr.L = L; vr.R = R;
   const gp = g => g?.userData.src?.gamepad, ax = (g, i) => { const v = gp(g)?.axes[i] || 0; return Math.abs(v) < .15 ? 0 : v; }, b = (g, i) => (gp(g)?.buttons[i]?.value || 0) > .5, tap = (id, v) => { const p = vr.btn[id]; vr.btn[id] = v; return v && !p; };
   const sx = ax(R, 2); if (Math.abs(sx) > .6 && !vr.snap) { vr.yaw -= Math.sign(sx) * Math.PI / 6; vr.snap = 1; } else if (Math.abs(sx) < .3) vr.snap = 0;
-  F.set(0, 0, -1).applyQuaternion(camera.quaternion); vr.head = yawOf(F.x, F.z); c.yaw = vr.yaw + vr.head; c.pitch = Math.asin(clamp(F.y, -1, 1)); c.fwd = -ax(L, 3); c.side = ax(L, 2); c.fire = b(R, 0); c.start = tap('start', b(R, 0)); c.skill = tap('skill', b(R, 3));
+  F.set(0, 0, -1).applyQuaternion(camera.quaternion); vr.head = yawOf(F.x, F.z); c.yaw = vr.yaw + vr.head; c.pitch = Math.asin(clamp(F.y, -1, 1)); c.fwd = -ax(L, 3); c.side = ax(L, 2); c.fire = b(R, 0); c.start = tap('start', b(R, 0)); c.skill = tap('skill', b(R, 3)); const back = tap('back', b(L, 0)); if (me?.dead && (c.start || back)) hop = c.start ? 1 : -1;
   if (me?.role === 's') { c.jump = b(R, 4); c.boost = b(L, 3) || b(L, 0); c.tapC = tap('crouch', b(L, 4)); if (tap('torch', b(L, 5))) torch(); if (tap('swap', b(R, 5))) swap(nextW()); }
   else {
     let v = 0; for (const [k, g] of [['l', L], ['r', R]]) if (g) { const y = g.position.y - camera.position.y; if (vr.prev[k] !== undefined) v += clamp((vr.prev[k] - y) / Math.max(dt, .005), 0, 4) / 2; vr.prev[k] = y; } // machanie rękami
@@ -456,15 +461,16 @@ function roomscale() { // krok w pokoju = krok w grze
   const p = camera.position; if (vr.last && me && me.role === 's' && !me.dead) { const dx = p.x - vr.last.x, dz = p.z - vr.last.z, s = Math.sin(vr.yaw), k = Math.cos(vr.yaw); if (Math.hypot(dx, dz) < .5) moveHunter(me, dx * k + dz * s, -dx * s + dz * k, city); } vr.last = p.clone();
 }
 function placeRig(dt) {
-  const p = camera.position; rig.rotation.set(0, vr.yaw, 0); if (!vr.ref || vr.ref.distanceTo(p) > 1.2) vr.ref = p.clone(); const a = me, sp = !a || (a.role === 'g' && a.dead && a.lives <= 0);
-  if (!a || match.ph === 'lobby' || match.ph === 'menu' || sp) { rig.scale.setScalar(1); const T = sp && byRole('s')[0]; rig.position.set(T ? T.x : 0, T ? T.y + 9 : 14, T ? T.z + 10 : 36); }
+  const p = camera.position; rig.rotation.set(0, vr.yaw, 0); if (!vr.ref || vr.ref.distanceTo(p) > 1.2) vr.ref = p.clone(); const a = me;
+  if (!a || match.ph === 'lobby' || match.ph === 'menu') { rig.scale.setScalar(1); rig.position.set(0, 14, 36); }
+  else if (seen) { rig.scale.setScalar(1); const q = watch.room(seen, vr, dt); rig.rotation.y = vr.yaw; F.copy(vr.ref).applyAxisAngle(Y, vr.yaw); rig.position.set(q.x - F.x, q.y - F.y, q.z - F.z); }
   else if (a.role === 's') { rig.scale.setScalar(1); F.set(p.x, 0, p.z).applyAxisAngle(Y, vr.yaw); rig.position.set(a.x - F.x, a.y - (a.dead ? .9 : EYE - eyeOf(a)), a.z - F.z); }
   else { const S = .4; rig.scale.setScalar(S); vr.ref.lerp(p, 1 - Math.exp(-.6 * dt)); F.copy(vr.ref).multiplyScalar(S).applyAxisAngle(Y, vr.yaw); rig.position.set(a.x - F.x, a.y + .5 - F.y, a.z - F.z); }
 }
 function vrProps() {
   const hunter = me?.role === 's' && !me.dead && playing(), R = vr.R, L = vr.L; vrGun.visible = hunter && !!R; if (me) vrGun.pick(me.w); viewGun.visible = false;
   if (vrGun.visible) { vrGun.position.copy(R.position); vrGun.quaternion.copy(R.quaternion); if (L && (L.userData.src?.gamepad?.buttons[1]?.value || 0) > .5) { F.copy(L.position).sub(R.position); if (F.length() > .12) { Q.setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), F, Y)); vrGun.quaternion.copy(Q); } } rig.updateMatrixWorld(true); }
-  const bird = me?.role === 'g' && playing(); vrWings.forEach((w, i) => { const g = i ? R : L; w.visible = bird && !!g; if (w.visible) { w.position.copy(g.position); w.quaternion.copy(g.quaternion); } });
+  const bird = me?.role === 'g' && playing() && !seen; vrWings.forEach((w, i) => { const g = i ? R : L; w.visible = bird && !!g; if (w.visible) { w.position.copy(g.position); w.quaternion.copy(g.quaternion); } });
 }
 const aimOf = () => { const o = V(0, 0, 0), d = V(0, 0, -1); if (vr.on && vrGun.visible) { vrGun.muzzle.getWorldPosition(o); d.applyQuaternion(vrGun.getWorldQuaternion(Q)); } else { o.set(me.x, me.y + eyeOf(me), me.z); const q = dirOf(me.yaw, me.pitch); d.set(q.x, q.y, q.z); } return { o, d }; };
 
@@ -557,11 +563,13 @@ function stepPellets(dt) {
 
 /* ================= kamera i obraz ================= */
 const camP = V(0, 20, 40);
+// Po śmierci: seen = oglądany gracz albo null, hop = prośba o zmianę gracza z klawiatury, ekranu lub kontrolera.
+const watch = new Watch(city), viewYaw = () => vr.on ? mine.yaw : seen ? watch.camYaw : look.yaw; let seen = null, hop = 0;
 const follow = V(0, -999, 0); let reach = 3.2, rise = 0, squatK = 0;
 function viewDesktop(dt, t) {
   rig.position.set(0, 0, 0); let fov = 72; viewGun.visible = false; $('scope').hidden = true;
   if (!playing() || !me) { const a = t * .05; menuCam(a, dt); fov = 60; }
-  else if (me.role === 'g' && me.dead && me.lives <= 0) { const h = byRole('s').find(v => !v.dead) || byRole('s')[0] || me; camP.lerp(V(h.x + Math.sin(look.yaw) * 7, h.y + 5, h.z + Math.cos(look.yaw) * 7), 1 - Math.exp(-4 * dt)); camera.position.copy(camP); camera.lookAt(h.x, h.y + 1.3, h.z); }
+  else if (seen) { const q = watch.screen(seen, look, camD * 1.1, dt); camera.position.set(q.p.x, q.p.y, q.p.z); camera.rotation.set(q.pitch, q.yaw, 0, 'YXZ'); camP.copy(camera.position); follow.set(0, -99, 0); }
   else if (me.role === 's') {
     zoom = damp(zoom, mine.aim && !me.dead && !paused ? 1 : 0, 14, dt); fov = lerp(72, WEAPONS[me.w].zoom, zoom); camera.position.set(me.x, me.y + (me.dead ? .4 : eyeOf(me) + (me.ground ? Math.sin(t * 11) * Math.min(.035, me.speed * .007) : 0)), me.z); camera.rotation.set(look.pitch, look.yaw, me.dead ? .9 : 0, 'YXZ'); camP.copy(camera.position);
     viewGun.pick(me.w); const sc = zoom > .75 && !me.w; $('scope').hidden = !sc; viewGun.visible = !sc && !me.dead; kick = damp(kick, 0, 9, dt); const rl = Math.sin(Math.PI * clamp(1 - me.reload / WEAPONS[me.w].reload, 0, 1)) * (me.reload > 0 ? 1 : 0), b = Math.min(1, me.speed / 5);
@@ -611,16 +619,16 @@ const tmp = {};
 function drawBirds(dt, t) {
   const eye = camera.getWorldPosition(V(0, 0, 0)); blobs.begin();
   for (let i = 0; i < NB; i++) { const p = bots.bot(i, t, tmp), b = botPos[i]; if (!p) { b.live = false; birds.hide(i); continue; } b.live = true; b.x = p.x; b.y = p.y; b.z = p.z; b.mode = p.mode; birds.set(i, p, t, dt); blobs.add(p.x, p.y, p.z, .42, eye); }
-  const all = playing() ? views() : [], seen = new Set(all.map(a => a.id)); for (const id of bodies.keys()) if (!seen.has(id)) dropBody(id); const asBird = me?.role === 'g';
+  const all = playing() ? views() : [], ids = new Set(all.map(a => a.id)); for (const id of bodies.keys()) if (!ids.has(id)) dropBody(id); const asBird = me?.role === 'g';
   let foe = null, fd = 1e9;
   for (const a of all) {
     const b = bodyFor(a), self = a === me;
-    if (a.role === 's') { b.human.group.visible = !self; if (!self) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { if (a.gold) birds.gold[b.slot] = self ? 2 : 1; const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
+    if (a.role === 's') { const show = !self || !!seen; b.human.group.visible = show; if (show) b.human.update(a, dt); } else if (b.slot !== undefined) { if (a.dead || self && (vr.on || (squatK > .5 || camP.distanceTo(V(a.x, a.y + .5, a.z)) < .6))) birds.hide(b.slot); else { if (a.gold) birds.gold[b.slot] = self ? 2 : 1; const pk = t - a.peckT; birds.set(b.slot, { x: a.x, y: a.y, z: a.z, yaw: a.face, pitch: a.ground ? 0 : a.pitch * .8, roll: a.ground ? 0 : a.roll, mode: a.mode, peck: pk < .35 ? Math.sin(pk / .35 * Math.PI) : a.botPeck || 0 }, t, dt); } }
     if (!a.dead) blobs.add(a.x, a.y, a.z, a.role === 's' ? .75 : .42, eye);
-    const D = eye.distanceTo(V(a.x, a.y, a.z)), mate = a.role === 's' ? !asBird : asBird; b.label.visible = !self && !a.dead && mate; if (b.label.visible) { const s = Math.max(.8, D * .045); b.label.position.set(a.x, a.y + (a.role === 's' ? 2.1 : 1) + s * .3, a.z); b.label.scale.set(s * 2.4, s * .6, 1); }
+    const D = eye.distanceTo(V(a.x, a.y, a.z)), mate = a.role === 's' ? !asBird : asBird; b.label.visible = !self && a !== seen && !a.dead && mate; if (b.label.visible) { const s = Math.max(.8, D * .045); b.label.position.set(a.x, a.y + (a.role === 's' ? 2.1 : 1) + s * .3, a.z); b.label.scale.set(s * 2.4, s * .6, 1); }
     if (a.role === 's' && !a.dead && !hideout(a) && D < fd) { fd = D; foe = a; }
   }
-  beacon.visible = !!(asBird && foe && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = 0; if (asBird && playing()) for (const a of all) if (a.role === 's') { const q = hideout(a); if (q) foeHid = Math.max(foeHid, q === true ? 1 : 2); }
+  beacon.visible = !!(asBird && foe && foe !== seen && playing()); if (beacon.visible) { const s = clamp(fd * .022, .25, 6); beacon.scale.setScalar(s); beacon.position.set(foe.x, foe.y + 2.3 + s * .7 + Math.sin(t * 4) * s * .15, foe.z); beacon.rotation.y = t * 2; } foeNow = foe; foeD = fd; foeHid = 0; if (asBird && playing()) for (const a of all) if (a.role === 's') { const q = hideout(a); if (q) foeHid = Math.max(foeHid, q === true ? 1 : 2); }
   corpses.forEach((c, i) => { const u = t - c.t; if (u > 9 || u < 0) return birds.hide(SLOT_C + i); const h = city.H(c.x, c.z, c.y); c.vy -= 11 * dt; c.y = Math.max(h, c.y + c.vy * dt); const down = c.y <= h; if (!down) c.spin += dt * 9; birds.set(SLOT_C + i, { x: c.x, y: c.y - (down ? .12 : 0), z: c.z, yaw: c.spin, pitch: down ? 0 : c.spin, roll: down ? 2.9 : c.spin * .7, mode: down ? 0 : 3, peck: 0 }, t, dt); });
   drawCast(dt, t, eye); drawSilent(dt); drawSwarms(dt, t, eye); checkFast(dt); drawLoot(t); torchSpot(dt); drawEyes(t);
   blobs.end();
@@ -645,19 +653,27 @@ function hud(dt, t) {
   if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on'); hurt = Math.max(0, hurt - dt * 1.6); $('hurt').style.opacity = hurt; if ((hudT -= dt) > 0) return; hudT = .1; if (!playing() || !me) return;
   const left = match.ph === 'play' ? clock(match.end - t) : 'Koniec'; $('time').textContent = left; const g = me.role === 'g';
   $('bar').style.width = (g ? me.stam * 100 : me.hp) + '%'; $('barName').textContent = g ? 'Siły na sprint' : `Zdrowie ${Math.max(0, me.hp)}`; $('lives').textContent = g ? 'Życia: ' + Math.max(0, me.lives) : `${WEAPONS[me.w].name}${me.w === 2 && gunLvl(me) ? ` ×${gunOf(2, gunLvl(me)).pellets}` : ''}: ${me.reload > 0 ? 'ładowanie' : 'gotowa'}`; $('score').textContent = g ? `${t - me.dropT < RULES.dropGap ? 'Kupa: zbiera się' : 'Kupa: gotowa'} · Punkty: ${me.score}` : `Trafieni gracze: ${me.score}`;
-  $('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t) + '\n' + busText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); q.classList.toggle('wait', !me.hid && h > 0); } } $('dist').textContent = g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? foeHid > 1 ? 'Strzelec na przystanku, szukaj w kole na mapie' : 'Strzelec zniknął z mapy' : !g && me.hid ? `${hideText(t)}, wstanie Cię odkryje` : !g && me.bus ? `${busText(t)}, gołębie widzą tylko koło` : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
+  $('skill').textContent = skillText(t) + (g ? '' : '\n' + hideText(t) + '\n' + busText(t)); if (touch.on) { const b = $('keys').querySelector('[data-k=skill]'), n = Math.ceil(me.skillAt - t); if (b) { b.textContent = (g ? 'Chmara' : 'Oko') + (n > 0 ? ' ' + n : ''); b.classList.toggle('wait', n > 0); } const q = $('keys').querySelector('[data-k=crouch]'); if (q) { const h = Math.ceil((me.hid ? me.hid.end : me.hideAt) - t); q.textContent = (me.hid ? 'Ukryty' : 'Kucnij') + (h > 0 ? ' ' + h : ''); q.classList.toggle('on', !!me.hid); q.classList.toggle('wait', !me.hid && h > 0); } } $('dist').textContent = me.dead ? '' : g && foeNow ? `Strzelec ${Math.round(foeD)} m${me.act ? ', udajesz bota' : ''}${me.mode === 4 ? ', złożone skrzydła, cicho' : me.mode === 3 ? ', szybujesz cicho' : ''}` : g && foeHid ? foeHid > 1 ? 'Strzelec na przystanku, szukaj w kole na mapie' : 'Strzelec zniknął z mapy' : !g && me.hid ? `${hideText(t)}, wstanie Cię odkryje` : !g && me.bus ? `${busText(t)}, gołębie widzą tylko koło` : !g && !me.dead && me.speed > 8.4 ? `Bunny hop: ${me.speed.toFixed(1).replace('.', ',')} m/s` : !g && fast && me.w !== 2 && !me.dead ? (vr.on || touch.on ? 'Szybkostrzelna odblokowana' : '3: szybkostrzelna odblokowana') : ''; $('cross').hidden = g || zoom > .75 && !me.w || me.dead; $('cross').classList.toggle('wide', gunOf(me.w, gunLvl(me)).pellets > 1); $('cross').style.setProperty('--d', 100 * Math.tan(gunOf(me.w, gunLvl(me)).spread) / Math.tan(camera.fov * Math.PI / 360) + 'vh'); $('app').classList.toggle('near', g && foeD < 3);
   if (match.ph === 'over') { const [a, b] = overText(); $('overTitle').textContent = a; $('overText').textContent = b; $('overNext').textContent = `Następna runda za ${Math.max(0, Math.ceil(match.end - t))} s`; } $('over').hidden = match.ph !== 'over'; if (!$('board').hidden || match.ph === 'over') table($('board')), table($('overTable'));
-  mg.save(); mg.clearRect(0, 0, 170, 170); mg.beginPath(); mg.arc(85, 85, 83, 0, 7); mg.clip(); mg.fillStyle = '#8d9a63'; mg.fillRect(0, 0, 170, 170); const Z = .62; mg.translate(85, 85); mg.drawImage(mapImg, (-LIMIT - me.x) * Z, (-LIMIT - me.z) * Z, LIMIT * 2 * Z, LIMIT * 2 * Z);
-  if (g) for (const a of byRole('s')) { const q = hideout(a); if (!q || q === true) continue; let x = (q.x - me.x) * Z, y = (q.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 72) { x *= 72 / l; y *= 72 / l; } mg.fillStyle = 'rgba(230,58,30,.38)'; mg.strokeStyle = '#e63a1e'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, STOP.r * Z, 0, 7); mg.fill(); mg.stroke(); }
-  for (const a of views()) { if (a === me || a.dead || g && a.role === 's' && hideout(a) || (!g && a.role === 'g' && !seeing() && !litNow(a))) continue; let x = (a.x - me.x) * Z, y = (a.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 76) { x *= 76 / l; y *= 76 / l; } mg.fillStyle = a.role === 's' ? '#e63a1e' : '#1f6fb0'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, 5, 0, 7); mg.fill(); mg.stroke(); }
-  if (!g && !me.dead) for (const a of lootNow) { let x = (a.x - me.x) * Z, y = (a.z - me.z) * Z; const l = Math.hypot(x, y); if (l > 74) { x *= 74 / l; y *= 74 / l; } mg.fillStyle = '#ffd23c'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.fillRect(x - 5, y - 5, 10, 10); mg.strokeRect(x - 5, y - 5, 10, 10); }
-  mg.rotate(-(vr.on ? mine.yaw : look.yaw)); mg.fillStyle = '#fff'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.beginPath(); mg.moveTo(0, -9); mg.lineTo(6, 7); mg.lineTo(0, 3); mg.lineTo(-6, 7); mg.closePath(); mg.fill(); mg.stroke(); mg.restore();
+  hudWatch(t); const w = seen || me, all = gone(me);
+  mg.save(); mg.clearRect(0, 0, 170, 170); mg.beginPath(); mg.arc(85, 85, 83, 0, 7); mg.clip(); mg.fillStyle = '#8d9a63'; mg.fillRect(0, 0, 170, 170); const Z = .62; mg.translate(85, 85); mg.drawImage(mapImg, (-LIMIT - w.x) * Z, (-LIMIT - w.z) * Z, LIMIT * 2 * Z, LIMIT * 2 * Z);
+  if (g) for (const a of byRole('s')) { const q = hideout(a); if (!q || q === true) continue; let x = (q.x - w.x) * Z, y = (q.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 72) { x *= 72 / l; y *= 72 / l; } mg.fillStyle = 'rgba(230,58,30,.38)'; mg.strokeStyle = '#e63a1e'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, STOP.r * Z, 0, 7); mg.fill(); mg.stroke(); }
+  for (const a of views()) { if (a === w || a.dead || !all && (g ? a.role === 's' && hideout(a) : a.role === 'g' && !seeing() && !litNow(a))) continue; let x = (a.x - w.x) * Z, y = (a.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 76) { x *= 76 / l; y *= 76 / l; } mg.fillStyle = a.role === 's' ? '#e63a1e' : '#1f6fb0'; mg.strokeStyle = '#fff'; mg.lineWidth = 2; mg.beginPath(); mg.arc(x, y, 5, 0, 7); mg.fill(); mg.stroke(); }
+  if (!g && !me.dead) for (const a of lootNow) { let x = (a.x - w.x) * Z, y = (a.z - w.z) * Z; const l = Math.hypot(x, y); if (l > 74) { x *= 74 / l; y *= 74 / l; } mg.fillStyle = '#ffd23c'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.fillRect(x - 5, y - 5, 10, 10); mg.strokeRect(x - 5, y - 5, 10, 10); }
+  mg.rotate(-viewYaw()); mg.fillStyle = '#fff'; mg.strokeStyle = '#1c2a33'; mg.lineWidth = 2; mg.beginPath(); mg.moveTo(0, -9); mg.lineTo(6, 7); mg.lineTo(0, 3); mg.lineTo(-6, 7); mg.closePath(); mg.fill(); mg.stroke(); mg.restore();
   if (vr.on) vrPanel(left);
+}
+/** Pasek po śmierci: kogo widać, jak zmienić gracza i kiedy wraca się do gry. */
+function hudWatch(t) {
+  const on = me.dead && match.ph === 'play', n = on ? watch.targets(me, views()).length : 0; $('watch').hidden = !on; $('stat').hidden = me.dead; if (touch.on && keySet !== keySetOf()) touchKeys(); if (!on) return;
+  const back = gone(me) ? '' : `Wrócisz za ${Math.max(1, Math.ceil(me.back - t))} s`, how = touch.on ? '◀ ▶' : 'A / D lub przyciski myszy';
+  $('watchName').textContent = seen ? `Oglądasz: ${seen.name || 'Gracz'}` : back || 'Koniec Twojej rundy'; $('watchInfo').textContent = seen ? `${ROLE[seen.role]}, ${seen.dead ? gone(seen) ? 'odpada' : 'zaraz wróci' : roman(seen)}${seen.role === 's' && !seen.dead ? ', ' + WEAPONS[seen.w].name.toLowerCase() : ''}${back ? `. ${back}` : ''}` : '';
+  $('watchKeys').textContent = seen ? n > 1 ? `${how}: inny gracz` : '' : n && back ? `${how}: obejrzyj swoją drużynę` : '';
 }
 function vrPanel(left) {
   const g = panelC.getContext('2d'); g.clearRect(0, 0, 768, 200); g.fillStyle = 'rgba(24,38,48,.72)'; g.beginPath(); g.roundRect(0, 0, 768, 200, 28); g.fill(); g.fillStyle = '#fff'; g.font = '700 44px Rubik, Arial'; g.textAlign = 'left'; const b = me?.role === 'g';
   g.fillText(b ? `Życia ${Math.max(0, me.lives)}` : `Zdrowie ${me.hp}`, 28, 62); g.textAlign = 'center'; g.fillText(left, 384, 62); g.textAlign = 'right'; g.fillText(b ? foeNow ? `${Math.round(foeD)} m` : foeHid ? 'Ukryty' : '' : me.reload > 0 ? 'Ładowanie' : 'Gotowa', 740, 62);
-  g.textAlign = 'center'; g.font = '500 36px Rubik, Arial'; g.fillStyle = '#ffd98a'; const m = match.ph === 'over' ? overText().join(' ') : toastT > 0 ? toastText : t0Hint() || skillText(now()); g.fillText(m, 384, 142, 720); panelT.needsUpdate = true;
+  g.textAlign = 'center'; g.font = '500 36px Rubik, Arial'; g.fillStyle = '#ffd98a'; const m = match.ph === 'over' ? overText().join(' ') : seen ? `Oglądasz: ${seen.name || 'Gracz'}. Spusty: inny gracz` : toastT > 0 ? toastText : t0Hint() || skillText(now()); g.fillText(m, 384, 142, 720); panelT.needsUpdate = true;
 }
 const t0Hint = () => now() - roundT > 25 ? '' : me.role === 'g' ? 'Machaj rękami, patrz tam, gdzie lecisz. Prawy spust: dziób. Y: kupa' : 'Prawy spust: strzał. Lewy uchwyt: druga ręka. B: broń. X: kucnij. Y: latarka';
 function table(el) { el.replaceChildren(...[...views()].sort((a, b) => a.role < b.role ? 1 : a.role > b.role ? -1 : b.score - a.score).map(a => { const r = document.createElement('div'); for (const s of [a.name || 'Gracz', ROLE[a.role], match.ph === 'over' || a.role === me.role ? roman(a) : '', String(a.score)]) { const c = document.createElement('span'); c.textContent = s; r.append(c); } if (a === me) r.className = 'me'; return r; })); }
@@ -716,7 +732,7 @@ function step(dt) {
     for (const [k, r] of remotes) if (net.online && performance.now() - r.seen > 15000) onLeave(k);
     if ((sendT -= dt) <= 0) { sendT = .05; send(); }
   }
-  interpolate(dt); const c = vr.on ? readVR(dt) : readDesktop(dt);
+  interpolate(dt); seen = playing() ? watch.tick(me, views(), hop, t) : null; hop = 0; const c = vr.on ? readVR(dt) : readDesktop(dt);
   if (vr.on && match.ph === 'lobby' && isHost() && c.start) startRound();
   if (me && playing()) {
     if (vr.on) roomscale(); const world = { t, city, foes: null, sight: weather.now.sight, hidden: id => !!swarmOf(id) };
@@ -732,8 +748,8 @@ function frame(T) {
 function draw(T) {
   const n = frameT = T ?? performance.now(), raw = n - last, dt = clamp(raw / 1000, .001, .05); last = n; const t = step(dt);
   if (vr.on) { placeRig(dt); vrProps(); if (me?.role === 's' && vrGun.visible) { const { o, d } = aimOf(), D = city.ray(o, d, 120); me.yaw = yawOf(d.x, d.z); me.pitch = Math.asin(clamp(d.y, -1, 1)); dot.visible = true; dot.position.copy(o).addScaledVector(d, D - .05); dot.scale.setScalar(.004 + D * .0022); } else dot.visible = false; panel.visible = playing() && !!me; } else viewDesktop(dt, t);
-  drawBirds(dt, t); if (playing()) replay.record(t, views()); feathers.step(dt, t); hud(dt, t); const e = camera.getWorldPosition(V(0, 0, 0)); sfx.listener(e, vr.on ? mine.yaw : look.yaw); sfx.wings(wingNoise(e));
-  if (me && me.role === 'g' && !me.dead && me.mode === 2 && playing() && t - (me.flapS || 0) > .25) { me.flapS = t; sfx.play('flap', me); } if (t - cooT > 2.5) { cooT = t; const b = botPos.find((b, i) => b.live && Math.hypot(b.x - e.x, b.z - e.z) < 30 && Math.random() < .2); if (b) sfx.play('coo', b); const f = botPos.find(q => q.live && q.y > city.H(q.x, q.z) + 4 && Math.hypot(q.x - e.x, q.z - e.z) < 60 && Math.random() < .3); if (f) launch(f, 0, 0, 0, null); } dropMark(); drawRush(dt); smearMat.opacity = Math.min(1, smear * 1.4); smearM.visible = smear > 0 && me?.role === 's' && playing(); smear = Math.max(0, smear - dt / 7);
+  drawBirds(dt, t); if (playing()) replay.record(t, views()); feathers.step(dt, t); hud(dt, t); const e = camera.getWorldPosition(V(0, 0, 0)); sfx.listener(e, viewYaw()); sfx.wings(wingNoise(e));
+  const wing = seen || me; if (wing && wing.role === 'g' && !wing.dead && wing.mode === 2 && playing() && t - (wing.flapS || 0) > .25) { wing.flapS = t; sfx.play('flap', wing); } if (t - cooT > 2.5) { cooT = t; const b = botPos.find((b, i) => b.live && Math.hypot(b.x - e.x, b.z - e.z) < 30 && Math.random() < .2); if (b) sfx.play('coo', b); const f = botPos.find(q => q.live && q.y > city.H(q.x, q.z) + 4 && Math.hypot(q.x - e.x, q.z - e.z) < 60 && Math.random() < .3); if (f) launch(f, 0, 0, 0, null); } dropMark(); drawRush(dt); smearMat.opacity = Math.min(1, smear * 1.4); smearM.visible = smear > 0 && me?.role === 's' && playing() && !seen; smear = Math.max(0, smear - dt / 7);
   if (match.ph === 'over') { if (!overAt) overAt = t; else if (!replayed && t - overAt > 2) { replayed = true; if (!vr.on && replay.start()) { const [g, s] = replay.names(); $('repG').textContent = g || 'Gołąb'; $('repS').textContent = s || 'Strzelec'; } } } else { overAt = 0; replayed = false; }
   if (replay.on && (vr.on || !playing())) replay.stop();
   if (!replay.on || !replay.draw(dt, hideMarks)) { weather.torches(byRole('s'), vr.on || !me || me.role !== 's' ? null : me, e); weather.frame(e, t); cull(camera); renderer.render(scene, camera); }
@@ -782,4 +798,4 @@ document.addEventListener('visibilitychange', () => { last = performance.now(); 
 let beat = 0; const behind = () => { const n = performance.now(); if (!document.hidden || !net?.online || vr.on) { beat = n; return; } let left = Math.min(1, (n - beat) / 1000); beat = n; for (; left > .001; left -= .05) step(Math.min(.05, left)); last = n; };
 try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = behind; w.onerror = () => setInterval(behind, 50); } catch { setInterval(behind, 50); }
 // uchwyt do testów
-window.__gra = { ready, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };
+window.__gra = { ready, watch, get seen() { return seen; }, set hop(v) { hop = v; }, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

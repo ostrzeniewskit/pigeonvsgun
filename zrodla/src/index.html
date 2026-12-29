@@ -37,6 +37,7 @@ progress{width:100%;height:12px;accent-color:var(--red)}
 #fps{position:absolute;left:18px;top:16px;font-size:15px;font-variant-numeric:tabular-nums}[data-touch] #fps,[data-vr] #fps{display:none}
 #dist{position:absolute;top:56px;left:0;right:0;text-align:center}
 #stat{position:absolute;left:20px;bottom:20px;width:230px}#stat .track{height:12px;border-radius:6px;background:rgba(20,30,38,.6);overflow:hidden;margin:5px 0}#bar{height:100%;background:var(--sun)}[data-role=s] #bar{background:#ff6a4d}
+#watch{position:absolute;left:50%;bottom:24px;translate:-50%;display:grid;gap:3px;text-align:center;padding:10px 18px;border-radius:12px;background:rgba(20,30,38,.72);max-width:min(440px,calc(100vw - 32px))}#watch[hidden]{display:none}#hud:has(#watch:not([hidden])) #hint{display:none}#watchName{font:400 22px/1.15 "Titan One",Rubik,sans-serif}#watchKeys{color:var(--sun)}#watch span:empty{display:none}
 #map{position:absolute;right:16px;bottom:16px;width:170px;height:170px;border-radius:50%;border:3px solid #fff}
 #feed{position:absolute;right:18px;top:16px;text-align:right;font-size:15px}
 #toast{position:absolute;top:24%;left:12px;right:12px;text-align:center;font:400 30px/1.1 "Titan One",Rubik,sans-serif;opacity:0;transition:opacity .25s}#toast.on{opacity:1}
@@ -64,6 +65,7 @@ progress{width:100%;height:12px;accent-color:var(--red)}
 [data-touch] #halt{display:block;position:absolute;left:14px;top:12px;width:76px;height:44px;min-height:44px}
 [data-touch] #stat{left:14px;top:62px;bottom:auto;width:160px;font-size:14px}[data-touch] #skill{display:none}[data-touch] #map{top:10px;right:10px;bottom:auto;width:96px;height:96px}[data-touch] #feed{top:112px;right:12px;font-size:13px;max-width:45vw}
 [data-touch] #hint{display:flex;left:12px;right:12px;bottom:auto;top:82px;padding:0 100px 0 175px;font-size:13px}[data-touch] #toast{font-size:21px;top:32%}[data-touch] #time{font-size:28px}[data-touch] #dist{top:44px;font-size:14px}[data-touch] #scope{background-size:1px 100%,100% 1px,auto}
+[data-touch] #watch{left:14px;bottom:18px;translate:none;text-align:left;font-size:14px;max-width:calc(100vw - 190px)}[data-touch] #watchName{font-size:18px}#keys [data-k=next],#keys [data-k=prev]{font-size:24px}
 @media(orientation:portrait){[data-touch] #hint{top:220px;padding:0}}
 @media(max-width:760px){#hint{display:none}#map{width:110px;height:110px}#stat{width:150px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -98,6 +100,7 @@ progress{width:100%;height:12px;accent-color:var(--red)}
 <div id="hud" hidden>
   <div id="rush"></div><div id="glare"></div><div id="scope" hidden></div><div id="pad"><div id="stick" hidden><div id="nib"></div></div></div><div id="hurt"></div><div id="cross"></div><div id="time"></div><div id="fps" hidden></div><div id="dist"></div><div id="feed"></div><div id="toast" role="status"></div>
   <div id="stat"><span id="lives"></span><div class="track"><div id="bar"></div></div><span id="barName"></span><br><span id="score"></span><br><b id="skill"></b></div>
+  <div id="watch" hidden><b id="watchName"></b><span id="watchInfo"></span><span id="watchKeys"></span></div>
   <div id="hint"></div><canvas id="map" width="170" height="170"></canvas><div id="keys"></div><button id="halt">Przerwa</button><div id="board" hidden></div>
   <div id="replay"><i></i><h2>Powtórka</h2><p id="repG"></p><p id="repS"></p><button id="repSkip">Pomiń (spacja)</button></div>
   <div id="over" hidden><h2 id="overTitle"></h2><p id="overText"></p><div id="overTable" class="table"></div><p id="overNext"></p></div>

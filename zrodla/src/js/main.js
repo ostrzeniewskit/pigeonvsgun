@@ -1,6 +1,6 @@
 // Gołąb kontra wiatrówka: pętla gry, sterowanie, zasady rundy.
 import * as THREE from 'three';
-import { Kebab, KEBAB, eaters } from './kebab.js';
+import { Kebab, KEBAB, VENDOR, eaters } from './kebab.js';
 import { Preview } from './look.js';
 import { Watch, gone } from './watch.js';
 import { City, skyTexture, LIMIT, PITCH, BLOCK, HALF_N } from './city.js';
@@ -85,7 +85,7 @@ const isHost = () => !!net && net.isHost();
 let cast = null; const stale = () => { cast = null; };
 const lists = () => { if (!cast) { const all = [...locals.values()]; for (const r of remotes.values()) all.push(...r.views.values()); cast = { all, g: all.filter(a => a.role === 'g'), s: all.filter(a => a.role === 's') }; } return cast; };
 const views = () => lists().all, byRole = r => lists()[r];
-const nameOf = id => { const a = views().find(v => v.id === id); return a ? a.name || 'Ktoś' : 'Ktoś'; };
+const nameOf = id => { if (id === VENDOR.id) return VENDOR.name; const a = views().find(v => v.id === id); return a ? a.name || 'Ktoś' : 'Ktoś'; };
 const ROLE = { g: 'gołąb', s: 'strzelec' };
 
 /* ================= efekty ================= */
@@ -211,15 +211,20 @@ function dropBody(id) { const b = bodies.get(id); if (!b) return; if (b.human) s
 /* ================= zdarzenia ================= */
 const n3 = v => Math.round(v * 1000) / 1000;
 function emit(...e) { const q = [++seq, ...e.map(v => typeof v === 'number' ? n3(v) : v)]; q.at = performance.now(); ring.push(q); if (ring.length > 14) ring.shift(); apply(e); }
+/** Wypuszcza śruty jednego strzału. own: postać tego gracza, który liczy trafienia; u innych śruty tylko lecą. */
+function spray(o, D, W, seed, own, id, from, hits) {
+  const A = V(0, 1, 0).cross(D).normalize(), B = D.clone().cross(A);
+  for (let i = 0; i < W.pellets; i++) {
+    const a = i * 2.4 + hash(seed, i) * .8, r = Math.tan(W.spread) * Math.sqrt(W.pellets > 1 ? i / W.pellets : hash(seed, 77)), d = D.clone().addScaledVector(A, Math.cos(a) * r).addScaledVector(B, Math.sin(a) * r).normalize(), max = city.ray(o, d, W.range), p = pellets.find(q => !q.on) || pellets[0];
+    Object.assign(p, { on: true, o, d, own, id, W, hits, s: 0, max, wall: max < W.range - .01, from }); p.m.visible = true; p.m.position.copy(from); p.m.lookAt(o.x + d.x * 60, o.y + d.y * 60, o.z + d.z * 60);
+  }
+}
 function apply(e) {
-  const t = now(), [k] = e; if (match.ph === 'play' && 'HPO'.includes(k)) replay.mark(t, k === 'H' ? e[2] : e[1], k === 'H' ? e[1] : e[2]); // możliwa akcja decydująca
+  const t = now(), [k] = e; if (k === 'H' && e[1] === VENDOR.id) replay.key = replay.clip = null; else if (match.ph === 'play' && 'HPO'.includes(k)) replay.mark(t, k === 'H' ? e[2] : e[1], k === 'H' ? e[1] : e[2]); // możliwa akcja decydująca
   if (k === 'S') {
     const [, id, x, y, z, dx, dy, dz, wi, seed, lvl] = e, o = { x, y, z }, w = wi === 1 || wi === 2 ? wi : 0, W = gunOf(w, lvl), own = locals.get(id); if (![x, y, z, dx, dy, dz].every(Number.isFinite)) return;
-    const from = V(x, y, z), hits = new Set(), D = V(dx, dy, dz).normalize(), A = V(0, 1, 0).cross(D).normalize(), B = D.clone().cross(A); if (own === me && gunMuzzle) gunMuzzle.getWorldPosition(from);
-    for (let i = 0; i < W.pellets; i++) {
-      const a = i * 2.4 + hash(num(seed), i) * .8, r = Math.tan(W.spread) * Math.sqrt(W.pellets > 1 ? i / W.pellets : hash(num(seed), 77)), d = D.clone().addScaledVector(A, Math.cos(a) * r).addScaledVector(B, Math.sin(a) * r).normalize(), max = city.ray(o, d, W.range), p = pellets.find(q => !q.on) || pellets[0];
-      Object.assign(p, { on: true, o, d, own, id, W, hits, s: 0, max, wall: max < W.range - .01, from }); p.m.visible = true; p.m.position.copy(from); p.m.lookAt(x + d.x * 60, y + d.y * 60, z + d.z * 60);
-    }
+    const from = V(x, y, z), hits = new Set(), D = V(dx, dy, dz).normalize(); if (own === me && gunMuzzle) gunMuzzle.getWorldPosition(from);
+    spray(o, D, W, num(seed), own, id, from, hits);
     if (w === 1) feathers.burst(from.x + D.x * .3, from.y + D.y * .3, from.z + D.z * .3, 5, true); sfx.play(['shot', 'boom', 'rapid'][w], o); bots.scare(x, z, t);
   } else if (k === 'H') {
     const [, by, id, x, y, z] = e, v = locals.get(id); feathers.burst(x, y, z, 26); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z });
@@ -241,7 +246,11 @@ function apply(e) {
     const [, , id, i, x, y, z] = e; swarmOf(id)?.dead.add(i); if ([x, y, z].every(Number.isFinite)) { feathers.burst(x, y, z, 16); drop(x, y, z, 0, views().find(a => a.id === id)?.gold); sfx.play('poof', { x, y, z }); }
   } else if (k === 'K') {
     const [, id, n] = e; if (n !== match.kb[0] || ateN === n) return; ateN = n; const a = views().find(q => q.id === id), v = locals.get(id); if (a) sfx.play('munch', a); feed(`${nameOf(id)} zjadł(a) kebaba`);
-    if (v && !v.dead) { v.hp = Math.min(RULES.hp, v.hp + KEBAB.heal); v.keb = now() + KEBAB.hide; if (v === me) { toast(`Smacznego! +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą`); if (vr.on) pulse(.4, 200); earn('kebaby'); } } if (isHost()) match.kb = [n + 1, -1, soon(KEBAB.next), match.kb[1]];
+    if (v && !v.dead) { v.hp = Math.min(RULES.hp, v.hp + KEBAB.heal); v.keb = now() + KEBAB.hide; if (v === me) { toast(`Smacznego! +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą`); if (vr.on) pulse(.4, 200); earn('kebaby'); } } if (isHost()) match.kb = [n + 1, -1, now() + KEBAB.next, match.kb[1]];
+  } else if (k === 'V') { // sprzedawca z budki: ['V', gołąb] = ostrzeżenie, z kierunkiem i ziarnem = strzał; trafienia liczy właściciel gołębia
+    const [, id, dx, dy, dz, seed] = e; if (!kebab.site) return; const shot = [dx, dy, dz].every(Number.isFinite), q = kebab.muzzle(), v = locals.get(id); if (vendor.id !== id || t > vendor.end) sfx.play('reload', q); vendor.id = id; vendor.end = t + VENDOR.gap + 1.2;
+    if (shot) { const D = V(dx, dy, dz).normalize(), o = { x: q.x, y: q.y, z: q.z }; vendor.shotT = t; kebab.over(() => spray(o, D, { ...WEAPONS[0], range: VENDOR.range + 3 }, num(seed), v ? keeper : null, VENDOR.id, V(q.x + D.x * .9, q.y + D.y * .9, q.z + D.z * .9), new Set())); sfx.play('shot', o); bots.scare(q.x, q.z, t); }
+    else if (v && v === me) { toast('Pan od kebaba wyciąga wiatrówkę! Uciekaj od budki'); if (vr.on) pulse(.5, 200); }
   } else if (k === 'G') {
     feed(`${nameOf(e[1])} zabrał(a) broń: ${nameOf(e[2])}`);
   } else if (k === 'W') {
@@ -332,7 +341,7 @@ function spawn(a) {
     else { const p = city.perches[Math.random() * city.perches.length | 0]; x = p.x; z = p.z; if (city.H(x, z) > 40) continue; }
     const d = Math.min(400, ...foes.map(f => Math.hypot(f.x - x, f.z - z))), s = a.role === 's' ? Math.random() : -Math.abs(d - 140); if (s > bs) { bs = s; best = [x, z]; }
   }
-  [a.x, a.z] = best || [0, 30]; a.y = city.H(a.x, a.z); a.vx = a.vy = a.vz = 0; a.ground = true; a.dead = false; a.safe = now() + 2; a.act = null; a.squat = false; a.fresh = true; a.skillAt ??= now() + SKILL[a.role].first; a.hideAt ??= now() + HIDE.first; a.cr = false; a.hid = a.bus = null; a.keb = 0; a.stam = 1; a.yaw = a.face = yawOf((foes[0]?.x ?? 0) - a.x, (foes[0]?.z ?? 0) - a.z); a.pitch = 0;
+  [a.x, a.z] = best || [0, 30]; a.y = city.H(a.x, a.z); a.vx = a.vy = a.vz = 0; a.ground = true; a.dead = false; a.safe = now() + 2; a.act = null; a.squat = false; a.fresh = true; a.skillAt ??= now() + SKILL[a.role].first; a.hideAt ??= now() + HIDE.first; a.cr = false; a.hid = a.bus = null; a.keb = 0; a.loaf = a.warned = 0; a.stam = 1; a.yaw = a.face = yawOf((foes[0]?.x ?? 0) - a.x, (foes[0]?.z ?? 0) - a.z); a.pitch = 0;
   if (a.role === 's') { const free = [0, 1, 2, 3].map(k => a.yaw + wrapAngle(k * Math.PI / 2 - a.yaw)).filter(y => city.ray({ x: a.x, y: a.y + EYE, z: a.z }, dirOf(y, 0), 40) > 25); if (free.length) a.yaw = a.face = free.sort((p, q) => Math.abs(p - a.yaw) - Math.abs(q - a.yaw))[0]; }
   if (a === me) { look.yaw = a.yaw; look.pitch = a.role === 'g' ? -.1 : .12; vr.yaw = a.yaw - vr.head; }
 }
@@ -340,11 +349,11 @@ function startRound() {
   const list = [{ id: net.id, w: pref }, ...[...remotes.values()].map(r => ({ id: r.id, w: r.pref }))].sort((a, b) => a.id < b.id ? -1 : 1), as = {};
   if (match.rot && match.rd > 0 && list.length > 1 && list.some(p => match.as[p.id] === 's') && list.some(p => match.as[p.id] === 'g')) { const roles = list.map(p => match.as[p.id] || p.w); list.forEach((p, i) => as[p.id] = roles[(i + 1) % roles.length]); }
   else list.forEach(p => as[p.id] = p.w);
-  match = { ...match, ph: 'play', rd: match.rd + 1, as, win: '', why: '', kb: [match.kb[0] + 1, -1, soon(KEBAB.first), -1], wx: wxPick === 'los' ? Object.keys(WEATHER).filter(k => k !== match.wx || !match.rd)[Math.random() * (match.rd ? 3 : 4) | 0] : wxPick, end: now() + RULES.round }; roundT = now(); enterRound(true);
+  match = { ...match, ph: 'play', rd: match.rd + 1, as, win: '', why: '', kb: [match.kb[0] + 1, -1, now(), -1], wx: wxPick === 'los' ? Object.keys(WEATHER).filter(k => k !== match.wx || !match.rd)[Math.random() * (match.rd ? 3 : 4) | 0] : wxPick, end: now() + RULES.round }; roundT = now(); enterRound(true);
 }
 let roundT = 0, overT = 0;
 function enterRound(hosting) {
-  round = match.rd; aloneT = 0; lit.clear(); roundT = now(); replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
+  round = match.rd; aloneT = 0; lit.clear(); roundT = now(); vendor.end = 0; replay.reset(); revealT = -99; for (const s of swarms) if (s.on) s.t0 = -99; const role = match.as[net.id] || pref; for (const id of [...locals.keys()]) { locals.delete(id); dropBody(id); } brains.clear(); stale();
   watch.reset(); seen = null; me = makeActor(net.id, role, nick); me.w = myW = myW === 2 ? 0 : myW; fast = false; fastT = 0; locals.set(me.id, me); wearGear(); stale(); keys.clear(); $('app').dataset.role = role; hurt = 0; zoom = 0;
   if (hosting) fillAI(true); for (const a of locals.values()) if (a !== me) spawn(a); spawn(me); if (me.role === 'g') me.lives = birdLives();
   setPhase('play'); feed(`Pogoda: ${(WEATHER[match.wx] || WEATHER.dzien).name.toLowerCase()}`); hint(); toast(role === 'g' ? 'Jesteś gołębiem. Dopadnij strzelca!' : 'Jesteś strzelcem. Znajdź fałszywego gołębia!');
@@ -360,18 +369,34 @@ function fillAI(start) {
 /** Przy przewadze strzelców gołębie mają więcej żyć. */
 function birdLives() { const c = r => Object.values(match.as).filter(q => q === r).length + wantBots(r), ns = c('s'), ng = c('g'); return RULES.lives + (ns > ng && ng ? Math.ceil(ns / ng) - 1 : 0); }
 // Budka z kebabem: gospodarz trzyma w stanie rundy kb = [numer, miejsce albo -1, kiedy się pojawi, poprzednie miejsce].
-const kebab = new Kebab(city, scene), soon = ([a, b]) => now() + a + Math.random() * (b - a); let ateN = 0;
+const kebab = new Kebab(city, scene); let ateN = 0;
 const kbOf = v => Array.isArray(v) && v.length === 4 && v.every(Number.isFinite) ? v : [0, -1, 1e9, -1];
-function hostKebab(t) { const k = match.kb; if (k[1] < 0 && t > k[2]) { const i = kebab.pick(k[3], views()); if (i >= 0) match.kb = [k[0], i, t, k[3]]; } else if (k[1] >= 0 && t > k[2] + KEBAB.stay) { const s = kebab.sites[k[1]], M = eaters(views()); if (M.length && M.every(a => Math.hypot(a.x - s.x, a.z - s.z) > KEBAB.lost)) match.kb = [k[0] + 1, -1, t + 3, k[1]]; } }
+/** Stojąca budka zostaje na miejscu, dopóki ktoś nie zje kebaba. */
+function hostKebab(t) { const k = match.kb; if (k[1] < 0 && t > k[2]) { const i = kebab.pick(k[3], views()); if (i >= 0) match.kb = [k[0], i, t, k[3]]; } }
+/** Pierwsza budka rundy: od razu, a w sieci chwilę później, gdy strzelcy zdążą podać nowe miejsca startu (najdłużej 3 s). */
+function firstKebab(t) { if (match.kb[1] >= 0 || match.kb[3] >= 0) return; const u = t - roundT, V = views(), ok = id => match.as[id] !== 's' || V.some(a => a.id === id && a.role === 's' && !a.dead); if (u > 3 || !remotes.size || u > .6 && [...remotes.keys()].every(ok)) hostKebab(t + .001); }
 /** Strzelec je, gdy stoi przy ladzie i brakuje mu zdrowia. Liczy to właściciel postaci, więc działa też dla botów gospodarza. */
 function snack(a, dt) {
   const k = match.kb, open = match.ph === 'play' && k[1] >= 0 && ateN !== k[0] && kebab.at(a); if (!open) { a.eat = 0; a.full = false; return; }
   if (a.hp >= RULES.hp) { a.eat = 0; if (a === me && !a.full) toast('Masz pełne zdrowie, kebab poczeka'); a.full = true; return; }
   a.eat = (a.eat || 0) + dt; if (a.eat >= KEBAB.time) { a.eat = 0; emit('K', a.id, k[0]); }
 }
+const keeper = { id: VENDOR.id, ai: true }, vendor = { id: null, end: 0, shotT: -9 }; // keeper: strzelec bez postaci; vendor: w kogo teraz celuje
+/** Gołąb, który za długo kręci się przy budce, dostaje ostrzeżenie, a potem strzały. Liczy to właściciel gołębia (także botów gospodarza). */
+function loiter(a, dt, t) {
+  const s = kebab.site; if (!s || match.ph !== 'play' || match.kb[0] === ateN) { a.loaf = a.warned = 0; return; }
+  const D = Math.hypot(a.x - s.x, a.y - 1.5, a.z - s.z); if (D > VENDOR.range + 4 || byRole('s').some(h => !h.dead && Math.hypot(h.x - s.x, h.z - s.z) < VENDOR.guard)) { a.loaf = a.warned = 0; return; } // jest strzelec: pilnowanie zostawia jemu
+  a.loaf = clamp((a.loaf || 0) + (D < VENDOR.near ? dt : -dt * VENDOR.calm), 0, VENDOR.patience + 3); if (a.warned && a.loaf < VENDOR.patience / 2) a.warned = 0;
+  if (a.warned ? t < a.warned || t - vendor.shotT < 1 || D > VENDOR.range : a.loaf < VENDOR.patience || a.safe > t) return;
+  const q = kebab.muzzle(), lead = D / WEAPONS[0].speed + .04, d = V(a.x + (a.vx || 0) * lead - q.x, a.y + .3 + (a.vy || 0) * lead - q.y, a.z + (a.vz || 0) * lead - q.z), L = d.length(); d.divideScalar(L || 1);
+  if (!kebab.sees(d) || kebab.over(() => city.ray(q, d, L)) < L - .4) return; if (!a.warned) { a.warned = t + VENDOR.warn; emit('V', a.id); return; }
+  const m = VENDOR.miss[0] + VENDOR.miss[1] * (a.speed || 0), off = () => (Math.random() + Math.random() - 1) * m; a.warned = t + VENDOR.gap; emit('V', a.id, d.x + off(), d.y + off(), d.z + off(), Math.random() * 9999 | 0);
+}
+function drawVendor(dt, t) { const a = playing() && t < vendor.end ? views().find(v => v.id === vendor.id && !v.dead) : null; kebab.serve(a && { x: a.x, y: a.y + .3, z: a.z }, dt, Math.max(0, 1 - (t - vendor.shotT) * 4)); }
 function drawKebab(dt, t) {
+  drawVendor(dt, t);
   if (!playing()) { kebab.place(-1, t); sfx.music(null); kebab.stage(STALL, t); blobs.add(STALL.x, BASE_Y, STALL.z, 2.5, camera.position); return; }
-  const i = playing() && match.kb[0] !== ateN ? match.kb[1] : -1; if (kebab.place(i, t)) feed('Budka z kebabem jest na mapie'); kebab.draw(dt, t); const s = kebab.site; sfx.music(s && !paused ? s : null); if (s) blobs.add(s.x, BASE_Y, s.z, 2.5, camera.position);
+  const i = playing() && match.kb[0] !== ateN ? match.kb[1] : -1; if (kebab.place(i, t) && now() - roundT > 4) feed('Budka z kebabem jest na mapie'); kebab.draw(dt, t); const s = kebab.site; sfx.music(s && !paused ? s : null); if (s) blobs.add(s.x, BASE_Y, s.z, 2.5, camera.position);
 }
 const BASE_Y = .15, ALONE = 3; let aloneT = 0; // tyle sekund gra jeszcze trwa, gdy odpadł ostatni człowiek
 /** Drużyna, której zostało więcej z początkowych sił: strzelcom zdrowia, gołębiom żyć. Przy równych siłach strzelcy, tak jak na koniec czasu. */
@@ -382,7 +407,7 @@ function ahead() {
 function hostTick() {
   const t = now(); if (!wasHost) { wasHost = true; if (match.ph === 'play' && match.rd) { roundT = t; fillAI(false); } }
   if (match.ph === 'play') {
-    fillAI(false); for (const r of remotes.values()) if (!match.as[r.id]) match.as[r.id] = r.pref; if (t - roundT < 4) return; hostKebab(t);
+    fillAI(false); for (const r of remotes.values()) if (!match.as[r.id]) match.as[r.id] = r.pref; firstKebab(t); if (t - roundT < 4) return; hostKebab(t);
     const s = byRole('s'), g = byRole('g'); let win = ''; if (s.length && s.every(a => a.dead)) win = 'g'; else if (g.length && g.every(a => a.dead && a.lives <= 0)) win = 's'; else if (t > match.end || !s.length && !g.length) win = 's'; else if (!s.length) win = 'g'; else if (!g.length) win = 's';
     const people = views().filter(a => !a.id.startsWith('ai-')); if (!people.length || !people.every(gone)) aloneT = 0; else aloneT ||= t;
     let why = ''; if (!win && aloneT && t - aloneT > ALONE) { win = ahead(); why = 'ai'; }
@@ -548,6 +573,7 @@ function control(a, c, dt, t) {
     }
     return;
   }
+  loiter(a, dt, t);
   // gołąb
   if (c.drop && !a.ground && match.ph === 'play' && t - a.dropT > RULES.dropGap) { a.dropT = t; const h = a.ai ? null : assist(a); emit('D', a.id, a.x, a.y, a.z, a.vx + (h ? h.vx : 0), a.vy, a.vz + (h ? h.vz : 0)); }
   if (a === me) { // przytrzymanie na krawędzi dachu: celowanie, puszczenie: strzał
@@ -682,8 +708,11 @@ const eyeA = V(0, 0, 0), eyeB = V(0, 0, 0);
 function cull(cam) {
   const fog = weather.now.sky ? Infinity : scene.fog.far + 2, far = vr.on ? fog * 2 : fog * Math.hypot(1, Math.tan(cam.fov * Math.PI / 360) * Math.hypot(1, cam.aspect)), lod = quality.lod; cam.updateWorldMatrix(true, false); cam.getWorldPosition(eyeA); let e2 = null;
   if (vr.on) { e2 = eyeB.set(1, 0, 0).transformDirection(cam.matrixWorld).multiplyScalar(.035); eyeA.sub(e2); e2.multiplyScalar(2).add(eyeA); }
-  if (renderer.shadowMap.needsUpdate && sun.castShadow) city.seeAll(); else city.see(eyeA, far, lod, e2); birds.flush(cam, { wide: vr.on, far: fog, lod });
+  if (renderer.shadowMap.needsUpdate && sun.castShadow) city.seeAll(); else city.see(eyeA, far, lod, e2); birds.flush(cam, { wide: vr.on, far: fog, lod, hides });
+  // budka, strzelcy i broń na ziemi: karta nie dostaje ich wcale, gdy zasłania je miasto
+  const box = kebab.group, G = box.position; box.visible = kebab.shown && !hides(G.x, G.z, 3.2); for (const b of bodies.values()) if (b.human?.group.visible) { const p = b.human.group.position; if (hides(p.x, p.z, p.y + 2.4)) b.human.group.visible = false; } for (const g of LOOT) if (g.visible && hides(g.position.x, g.position.z, g.position.y + 1.6)) g.visible = false;
 }
+const hides = (x, z, top) => city.hides(x, z, top);
 let foeNow = null, foeD = 0;
 /* ================= HUD ================= */
 const mapImg = (() => { const c = document.createElement('canvas'), S = 2; c.width = c.height = LIMIT * 2 * S; const g = c.getContext('2d'); g.fillStyle = '#6a6e70'; g.fillRect(0, 0, c.width, c.height); g.scale(S, S); g.translate(LIMIT, LIMIT); for (let i = -HALF_N; i <= HALF_N; i++) for (let j = -HALF_N; j <= HALF_N; j++) { const k = city.kind[i + ',' + j]; g.fillStyle = k === 'park' ? '#9bbd62' : k === 'rynek' ? '#dccba6' : k === 'estate' || k === 'church' ? '#a9b97c' : '#c9c1b2'; g.fillRect(i * PITCH - BLOCK / 2, j * PITCH - BLOCK / 2, BLOCK, BLOCK); } for (const [x, z, w, d, h] of city.mapRects) { g.fillStyle = h > 30 ? '#6b4a42' : '#a86f55'; g.fillRect(x, z, w, d); }
@@ -748,7 +777,7 @@ const MOVES = [
   ['Bystre oko', 'strzelec', 'R', 'Oko', 'prawa gałka', `Przez ${SKILL.s.dur} s widzisz, które gołębie to gracze. Potem czekasz, aż minie ${SKILL.s.gap} s od użycia.`],
   ['Kucanie', 'strzelec', 'Ctrl lub C', 'Kucnij', 'X', `Znikasz z mapy gołębi na ${HIDE.dur} s, raz na ${HIDE.gap} s. Wstanie lub skok od razu Cię odkrywa.`],
   ['Przystanek', 'strzelec', '', '', '', `Wejdź pod wiatę, a na ${STOP.dur} s gołębie zobaczą na mapie tylko koło, w którym możesz być. Działa raz na ${STOP.gap} s. Wiaty to niebieskie ikony na mapie.`],
-  ['Kebab', 'strzelec', '', '', '', `Stań przy ladzie na ${String(KEBAB.time).replace('.', ',')} s: +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą gołębi. Przy pełnym zdrowiu kebab poczeka. Budkę pokazuje „K” na mapie, a następna stanie w innym miejscu.`],
+  ['Kebab', 'strzelec', '', '', '', `Stań przy ladzie na ${String(KEBAB.time).replace('.', ',')} s: +${KEBAB.heal} zdrowia i ${KEBAB.hide} s poza mapą gołębi. Przy pełnym zdrowiu kebab poczeka. Budkę pokazuje „K” na mapie. Gołębia, który kręci się przy niej ${VENDOR.patience} s, sprzedawca ostrzela, chyba że strzelec jest bliżej niż ${VENDOR.guard} m.`],
   ['Chmara', 'gołąb', 'R', 'Chmara', 'prawa gałka', `Przywołujesz ${SWARM} podobne gołębie na ${SKILL.g.dur} s, żeby zmylić strzelca. Potem czekasz, aż minie ${SKILL.g.gap} s od użycia.`],
   ['Udawanie bota', 'gołąb', 'F', 'Udawaj', 'X', 'Lecisz sam z najbliższym stadem, jak zwykły gołąb. Każdy ruch przerywa udawanie.']];
 function showMove(n) {
@@ -857,4 +886,4 @@ document.addEventListener('visibilitychange', () => { last = performance.now(); 
 let beat = 0; const behind = () => { const n = performance.now(); if (!document.hidden || !net?.online || vr.on) { beat = n; return; } let left = Math.min(1, (n - beat) / 1000); beat = n; for (; left > .001; left -= .05) step(Math.min(.05, left)); last = n; };
 try { const u = URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 50)'], { type: 'text/javascript' })), w = new Worker(u); w.onmessage = behind; w.onerror = () => setInterval(behind, 50); } catch { setInterval(behind, 50); }
 // uchwyt do testów
-window.__gra = { ready, earn, tally, worn, preview, kebab, KEBAB, watch, get seen() { return seen; }, set hop(v) { hop = v; }, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };
+window.__gra = { ready, earn, tally, worn, preview, kebab, vendor, KEBAB, watch, get seen() { return seen; }, set hop(v) { hop = v; }, quality, hideout, STOP, torch, cull, sun, weather, replay, WEATHER, set wxPick(v) { wxPick = v; }, get me() { return me; }, get match() { return match; }, get net() { return net; }, get remotes() { return remotes; }, locals, bots, city, views, brains, PigeonAI, HunterAI, hud, look, keys, vr, renderer, scene, camera, frame, step, now, emit, botPos, quit, set clickL(v) { clickL = v; }, set mouseR(v) { mouseR = v; }, set tapF(v) { tapF = v; }, swap, WEAPONS, get fast() { return fast; }, LOOT, get lootNow() { return lootNow; }, get heard() { return heard; }, get foeHid() { return foeHid; }, HIDE, set tapC(v) { tapC = v; }, voices: sfx.voices, birds, stepPigeon, gunOf, stepHunter, BHOP, fillAI, swarms, eyes, halos, set tapR(v) { tapR = v; }, touch, set tapQ(v) { tapQ = v; }, drops, set noLock(v) { noLock = v; }, RULES };

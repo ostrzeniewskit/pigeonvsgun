@@ -99,7 +99,7 @@ export function compose() {
 }
 /** Muzyka w punkcie pos, słyszalna do około 45 m; null wycisza. */
 export function music(pos) {
-  if (!ctx || ctx.state !== 'running') return; if (!song) { if (!pos) return; const d = compose(), b = ctx.createBuffer(1, d.length, SR), s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createPanner(); b.copyToChannel(d, 0); s.buffer = b; s.loop = true; g.gain.value = 0; p.panningModel = 'equalpower'; p.distanceModel = 'linear'; p.refDistance = 4; p.maxDistance = 45; p.rolloffFactor = 1; s.connect(g).connect(p).connect(out); s.start(); song = { g, p, on: false }; }
+  if (!ctx || ctx.state !== 'running') return; if (!song) { if (!pos && !tune) return; const d = compose(), b = ctx.createBuffer(1, d.length, SR), s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createPanner(); b.copyToChannel(d, 0); s.buffer = b; s.loop = true; g.gain.value = 0; p.panningModel = 'equalpower'; p.distanceModel = 'linear'; p.refDistance = 4; p.maxDistance = 45; p.rolloffFactor = 1; s.connect(g).connect(p).connect(out); s.start(); song = { g, p, on: false }; }
   if (pos && (song.x !== pos.x || song.z !== pos.z)) { song.x = pos.x; song.z = pos.z; if (song.p.positionX) { song.p.positionX.value = pos.x; song.p.positionY.value = 1.8; song.p.positionZ.value = pos.z; } else song.p.setPosition(pos.x, 1.8, pos.z); }
   if (song.on !== !!pos) { song.on = !!pos; song.g.gain.setTargetAtTime(pos ? .38 : 0, ctx.currentTime, pos ? .4 : .25); }
 }

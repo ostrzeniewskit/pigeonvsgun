@@ -192,12 +192,12 @@ export class PigeonRenderer {
     this.fold[i] += ((fly ? 0 : 1) - this.fold[i]) * Math.min(1, dt * 9); this.tuck[i] += ((p.mode === 4 ? 1 : 0) - this.tuck[i]) * soft; this.beat[i] += ((p.mode === 2 ? 1 : 0) - this.beat[i]) * soft;
   }
   /** Przygotowuje rysowanie dla kamery: wide = w goglach, odrzuca tylko to, co z tyłu; far = dalej nic nie widać (mgła). */
-  flush(cam, { wide = false, far = Infinity, lod = 1 } = {}) {
+  flush(cam, { wide = false, far = Infinity, lod = 1, hides = null } = {}) {
     cam.updateWorldMatrix(true, false); const E = cam.matrixWorld.elements, zl = Math.sqrt(E[8] * E[8] + E[9] * E[9] + E[10] * E[10]), ex = E[12], ey = E[13], ez = E[14], fx = -E[8] / zl, fy = -E[9] / zl, fz = -E[10] / zl;
     const tan = Math.tan(cam.fov * Math.PI / 360), cone = wide ? .2 : 1 / Math.sqrt(1 + tan * tan * (1 + cam.aspect * cam.aspect)), sharp = (wide ? 20 : 26 * .7265 / tan) * lod, { R, M, X, S, e, color } = this; const fl = Math.sqrt(fx * fx + fz * fz) || 1, rx = -fz / fl, rz = fx / fl; let n = 0, m = 0, l = 0, skip = 0, zb = 0, zn = 0, zs = 0; const zc = [0, 0], zk = [0, 0]; const P = this.glow.geometry.attributes, Q = this.stars.geometry.attributes;
     for (let i = 0, o = 0; i < this.max; i++, o += F) {
       if (!this.vis[i]) continue; const x = S[o + 1], y = S[o + 2], z = S[o + 3], dx = x - ex, dy = y + .3 - ey, dz = z - ez, D = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      const deep = dx * fx + dy * fy + dz * fz; if (deep > far || deep < cone * D - 1.2) { skip++; continue; }
+      const deep = dx * fx + dy * fy + dz * fz; if (deep > far || deep < cone * D - 1.2 || hides && D > 30 && hides(x, z, y + 1.6)) { skip++; continue; }
       const mode = S[o + 7], peck = S[o + 8], t = S[o + 9], fly = mode >= 2, f = this.fold[i], tk = this.tuck[i] * (1 - f), flap = fly ? lerp(.12, Math.sin(t * 25 + hash(i, 1) * 6.28), this.beat[i]) : .12; // machanie płynnie przechodzi w szybowanie
       e.set(S[o + 5], S[o + 4], S[o + 6]); R.makeRotationFromEuler(e); R.scale(X0.setScalar(SIZE)); R.setPosition(x, y + .3 - (fly ? flap * .05 : 0), z);
       const skin = zb < GOLDS ? this.gold[i] : 0, sk = skin % OWN - 1, shiny = sk >= 0, set = shiny ? this.shine[sk] : null, near = D < sharp || shiny, k = shiny ? zc[sk]++ : near ? n++ : m++, c = i * 3, body = shiny ? set[0] : this.body, head = shiny ? set[1] : this.head, legs = shiny ? set[4] : this.legs;

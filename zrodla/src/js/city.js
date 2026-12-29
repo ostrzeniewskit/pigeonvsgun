@@ -130,6 +130,12 @@ export class City {
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (i >= 0 && j >= 0 && i < GRID && j < GRID) (this.cells[i * GRID + j] ||= []).push(p);
     return p;
   }
+  /** Przestawia bryłę kolizji p pod nowe miejsce q {x, z, hw, hd}; bez q znika z mapy, ale zostaje w pamięci. p.at to pola siatki, w których leży. */
+  move(p, q) {
+    for (const c of p.at || []) c.splice(c.indexOf(p), 1); p.at = []; if (!q) return;
+    Object.assign(p, { x0: q.x - q.hw, x1: q.x + q.hw, z0: q.z - q.hd, z1: q.z + q.hd, cx: q.x, cz: q.z, hw: q.hw, hd: q.hd }); const at = v => clamp(Math.floor((v + SPAN) / CELL), 0, GRID - 1);
+    for (let i = at(p.x0); i <= at(p.x1); i++) for (let j = at(p.z0); j <= at(p.z1); j++) { const c = this.cells[i * GRID + j] ||= []; c.push(p); p.at.push(c); }
+  }
   /** Wysokość najwyższej powierzchni w punkcie. Z podanym y dach wiaty liczy się tylko temu, kto jest nad nim; bez y zawsze. */
   H(x, z, y = Infinity) {
     const bx = x - Math.round(x / PITCH) * PITCH, bz = z - Math.round(z / PITCH) * PITCH;
@@ -397,6 +403,8 @@ export class City {
     }
   }
   show(b, on) { if (b.seen === on) return; b.seen = on; for (const [m, id] of b.parts) m.setVisibleAt(id, on); for (const id of b.trees) this.treeMesh.setVisibleAt(id, on); }
+  /** Czy rzecz w (x, z), sięgająca wysokości top, stoi w kwartale, którego teraz w ogóle nie widać. */
+  hides(x, z, top) { const b = this.blocks[blockOf(x, z)]; return !b.seen && top <= b.top && x > b.x0 + 2 && x < b.x1 - 2 && z > b.z0 + 2 && z < b.z1 - 2; }
   /** Do liczenia cienia: wszystko widoczne. */
   seeAll() { for (const b of this.blocks) this.show(b, true); this.eye.x = 1e9; }
 
